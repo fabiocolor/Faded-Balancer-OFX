@@ -24,6 +24,6 @@ Purpose: Enable AI coding agents to safely extend and maintain the C++ OFX plugi
 - **NaN Prevention:** Clamp inputs to mathematical functions like `pow` and `log` to avoid NaNs.
 
 ## Authoritative References
-- **OFX API:** The OpenFX Image Effect API specification is the primary reference. Headers are in `internal/docs/vendor/openfx/`.
-- **DCTL Logic:** The `.dctl` files are the reference for the image processing algorithms.
-- **Resolve DCTL Docs:** The documentation in `internal/docs/vendor/bmd-dctl/` provides context for the original DCTL implementation.
+- **OFX API:** The OpenFX Image Effect API specification is the primary reference. Headers are in `docs/vendor/vendor/openfx/`.
+- **DCTL Logic:** The `.dctl` files in `dctl_reference/` are the reference for the image processing algorithms.
+- **Resolve DCTL Docs:** The documentation in `docs/vendor/vendor/bmd-dctl/` provides context for the original DCTL implementation.

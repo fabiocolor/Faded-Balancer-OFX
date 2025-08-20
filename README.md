@@ -1,18 +1,18 @@
 # FadedBalancerOFX
 
 ![Version](https://img.shields.io/badge/version-v1.5.0--beta.1-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+
 [![Donate](https://img.shields.io/badge/donate-PayPal-blue.svg)](https://paypal.me/fabiocolor)
 
 <p align="center">
-  <a href="docs/BACKGROUND_FILM_FADING.md">Background & Science</a> •
-  <a href="docs/presets_companion.md">Presets Companion</a> •
-  <a href="docs/FAQ.md">FAQ</a>
+  <a href="docs/user/BACKGROUND_FILM_FADING.md">Background & Science</a> •
+  <a href="docs/user/presets_companion.md">Presets Companion</a> •
+  <a href="docs/user/FAQ.md">FAQ</a>
 </p>
 
 A standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts. It provides accessible and flexible tools for channel adjustment, mixing, and restoration preparation.
 
-This project is currently under development, transitioning from a DCTL-based tool to a compiled C++ OFX plugin for wider compatibility and performance. The existing `.dctl` files serve as the reference for the plugin's image processing logic.
+This project is transitioning from a DCTL-based tool to a compiled C++ OFX plugin for wider compatibility and performance. The core image processing logic is being ported from the existing `.dctl` files, which now serve as a reference. The final product will be a compiled `.ofx.bundle` that can be installed in any OFX-compatible host.
 
 ---
 
@@ -43,14 +43,14 @@ This project is currently under development, transitioning from a DCTL-based too
 
 ### Features
 
- -   **Film Fade Correction:** A dedicated tool to correct faded footage by adaptively enhancing contrast and saturation (see `docs/BACKGROUND_FILM_FADING.md` for background and correction strategies).
+ -   **Film Fade Correction:** A dedicated tool to correct faded footage by adaptively enhancing contrast and saturation (see `docs/user/BACKGROUND_FILM_FADING.md` for background and correction strategies).
 -   **Global & Per-Channel Balance:** Adjust Lift, Gamma, and Gain for all channels together or individually.
 -   **Preserve Luminance (⚖):** Optional re-normalization of luma after per-channel adjustments.
 -   **Channel Mixing:** Min/Max composites (e.g., `Red = min(Red, Green)` or `Blue = max(Blue, Green)`), deterministic and invertible.
 -   **Channel Mixer:** A full 3x3 RGB channel mixer for advanced corrections and creative effects. This can be used for tasks like highlight recovery in clipped channels.
 -   **Channel Replace & Removal:** Replace a channel's data with another or remove a channel entirely (previously labeled Copy).
 -   **Optional Cineon Output:** Linear → Cineon-like log inspection mode (not a color managed export transform).
- -   **Presets (v1.4.0):** Non-destructive internal presets that modify only temporary variables; UI slider values remain untouched. See `docs/presets_companion.md` for preset descriptions and guidance.
+ -   **Presets (v1.4.0):** Non-destructive internal presets that modify only temporary variables; UI slider values remain untouched. See `docs/user/presets_companion.md` for preset descriptions and guidance.
 
 ### Pipeline (Canonical Order)
 1. Preset application (internal temporary variables only)
@@ -76,31 +76,31 @@ Here are a few examples showcasing the plugin's effectiveness in correcting fade
 
 | Before | After |
 | :---: | :---: |
-| ![Captain Scene Before](assets/before/captain_before.png) | ![Captain Scene After](assets/after/captain_after.png) |
+| ![Captain Scene Before](docs/resources/assets/before/captain_before.png) | ![Captain Scene After](docs/resources/assets/after/captain_after.png) |
 
 **Example 2: Beach Scene**
 
 | Before | After |
 | :---: | :---: |
-| ![Beach Scene Before](assets/before/beach_before.png) | ![Beach Scene After](assets/after/beach_after.png) |
+| ![Beach Scene Before](docs/resources/assets/before/beach_before.png) | ![Beach Scene After](docs/resources/assets/after/beach_after.png) |
 
 **Example 3: Table Scene**
 
 | Before | After |
 | :---: | :---: |
-| ![Table Scene Before](assets/before/table_before.png) | ![Table Scene After](assets/after/table_after.png) |
+| ![Table Scene Before](docs/resources/assets/before/table_before.png) | ![Table Scene After](docs/resources/assets/after/table_after.png) |
 
 **Example 4: Boy Scene**
 
 | Before | After |
 | :---: | :---: |
-| ![Boy Scene Before](assets/before/boy_before.png) | ![Boy Scene After](assets/after/boy_after.png) |
+| ![Boy Scene Before](docs/resources/assets/before/boy_before.png) | ![Boy Scene After](docs/resources/assets/after/boy_after.png) |
 
 **Example 5: Night Scene**
 
 | Before | After |
 | :---: | :---: |
-| ![Night Scene Before](assets/before/night_before.png) | ![Night Scene After](assets/after/night_after.png) |
+| ![Night Scene Before](docs/resources/assets/before/night_before.png) | ![Night Scene After](docs/resources/assets/after/night_after.png) |
 
 ---
 
@@ -110,14 +110,9 @@ FadedBalancerOFX is designed for archivists, restoration specialists, and anyone
 
 ---
 
-### Installation
+### OFX Plugin Installation
 
-1.  Download `FadedBalancerOFX.dctl`.
-2.  Place it in your DaVinci Resolve LUT folder:
-	-   **Windows:** `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\LUT\`
-	-   **macOS:** `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/`
-3.  Restart DaVinci Resolve.
-4.  In the Color page, add a "DCTL" effect to a node and select `FadedBalancerOFX` from the dropdown menu.
+Installation instructions for the compiled OFX plugin will be provided here once the first version is released.
 
 ---
 
@@ -136,7 +131,7 @@ To achieve the best results and preserve maximum image fidelity, consider the fo
 *   **Avoid Clipping in Red Channel:** When dealing with significant red channel imbalances (common in faded film), it is often better to use the `Red Midtones` control for the primary correction. Using `Red Shadows` (lift) can sometimes crush shadow detail, whereas adjusting the midtones offers a gentler re-balance.
 *   **Use Presets Conservatively:** Apply a preset, evaluate scopes, then refine with per-channel midtones before heavy shadow or highlight changes.
 
-For common questions and troubleshooting, see the FAQ: `docs/FAQ.md`.
+For common questions and troubleshooting, see the FAQ: `docs/user/FAQ.md`.
 
 ### Video Demonstration
 
@@ -144,17 +139,7 @@ For a visual guide on how to use the plugin, check out the video tutorial below:
 
 [![FadedBalancerOFX Video Tutorial](https://img.youtube.com/vi/ATPkq5BHs-A/maxresdefault.jpg)](https://youtu.be/ATPkq5BHs-A)
 
----
 
-### License
-
-## Documentation
-
-- Background & science: `docs/BACKGROUND_FILM_FADING.md` — technical summary of chromogenic dye fading and practical correction approaches.
-- Presets companion: `docs/presets_companion.md` — detailed descriptions of included presets and recommended starting points.
-- FAQ: `docs/FAQ.md` — common questions, troubleshooting, and user tips.
-
-[MIT License](LICENSE)
 
 ---
 
