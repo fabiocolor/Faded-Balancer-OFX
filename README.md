@@ -1,4 +1,4 @@
-# FadedBalancerOFX
+# Faded-Balancer-OPEN-FX
 
 ![Version](https://img.shields.io/badge/version-v1.4.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -159,10 +159,10 @@ Developed by Fabio Bedoya.
 
 ### Contact
 
-- **Email:** [info@fabiocolor.com](mailto:info@fabiocolor.com)
-- **Instagram:** [@fabiocolor](https://www.instagram.com/fabiocolor)
-- **LinkedIn:** [Fabio Bedoya](https://www.linkedin.com/in/fabiobedoya/)
-- **YouTube:** [@fabiocolor](https://www.youtube.com/@fabiocolor)
+-   **Email:** [info@fabiocolor.com](mailto:info@fabiocolor.com)
+-   **Instagram:** [@fabiocolor](https://www.instagram.com/fabiocolor)
+-   **LinkedIn:** [Fabio Bedoya](https://www.linkedin.com/in/fabiobedoya/)
+-   **YouTube:** [@fabiocolor](https://www.youtube.com/@fabiocolor)
 
 ---
 
