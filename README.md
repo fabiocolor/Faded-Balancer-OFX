@@ -112,7 +112,13 @@ FadedBalancerOFX is designed for archivists, restoration specialists, and anyone
 
 ### OFX Plugin Installation
 
-Installation instructions for the compiled OFX plugin will be provided here once the first version is released.
+Once built, install the `.ofx.bundle` to your system's OFX plugins directory and restart your host (DaVinci Resolve, Natron, etc.).
+
+- macOS: `/Library/OFX/Plugins/`
+- Windows: `C:\\Program Files\\Common Files\\OFX\\Plugins\\`
+- Linux: `/usr/OFX/Plugins/`
+
+For building and packaging details, see `docs/development/BUILDING_OFX.md`.
 
 ---
 
@@ -171,3 +177,12 @@ The "Film Fade Correction" feature was partially inspired by insights from the f
 If you find this plugin useful and would like to support its ongoing development, please consider making a donation. Your support is greatly appreciated!
 
 [Donate via PayPal](https://paypal.me/fabiocolor)
+
+---
+
+### Development
+
+- Build instructions: `docs/development/BUILDING_OFX.md`
+- Plugin parameter spec: `docs/development/PLUGIN_SPEC.md`
+- Agent guide for contributors: `.github/AGENTS.md`
+- Host notes: `docs/development/hosts/resolve/README.md`
