@@ -1,41 +1,72 @@
-# Repository Guidelines
+# Agent Guide — Building the OpenFX Plugin
 
-## Project Overview
-FadedBalancerOFX is a standalone C++ OFX plugin for DaVinci Resolve and other OFX hosts. The project is transitioning from a DCTL script to a compiled plugin for broader compatibility and performance.
+Audience: AI/code agents contributing C++ for the OpenFX plugin targeting DaVinci Resolve, Natron, and other OFX hosts.
 
-## Project Structure
-- `dctl_reference/`: Reference DCTLs for the image processing logic.
-- `docs/`: Project documentation.
-- `tools/`: Python helper scripts for validation.
-- `.github/`: CI and agent documentation.
+## Goals
+- Produce a cross-platform OpenFX Image Effect plugin that implements the FadedBalancer pipeline from the DCTL reference.
+- Ship as `FadedBalancerOFX.ofx.bundle` (macOS) / `.ofx.bundle` containing `.dll` (Windows) / `.so` (Linux).
 
-## Build, Run, Validate
-- **Build:** The plugin is built from the C++ source in the `src/` directory using standard C++ toolchains (e.g., Make, CMake, Xcode, Visual Studio). The output is a `FadedBalancerOFX.ofx.bundle`.
-- **Preset Validation:** `python3 tools/validate_presets.py docs/resources/presets/presets.json`.
+## Repo Structure (relevant)
+- `dctl_reference/`: Authoritative image processing logic and parameters.
+- `docs/`: User and developer docs; includes OpenFX and DCTL vendor references under `docs/vendor/vendor/`.
+- `docs/development/PLUGIN_SPEC.md`: Target parameter list, defaults, and ranges.
+- `docs/development/BUILDING_OFX.md`: Build and packaging instructions per OS/host.
+- `tools/`: Helper scripts (e.g., preset validators).
+- `.github/`: Agent instructions (this file) and chat modes.
 
-## Installation
-- Copy the compiled `FadedBalancerOFX.ofx.bundle` to the appropriate OFX plugin directory:
-  - **macOS:** `/Library/OFX/Plugins/`
-  - **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
-  - **Linux:** `/usr/OFX/Plugins/`
-- Restart the host application.
+## Required Deliverables
+- `src/` with a minimal but correct OFX Image Effect implementation:
+  - `src/Plugin.cpp`: `kOfxActionDescribe`, `kOfxActionLoad`, `kOfxActionCreateInstance`, `kOfxImageEffectActionRender`, suites plumbed.
+  - `src/Parameters.hpp/.cpp`: Define parameters matching PLUGIN_SPEC.
+  - `src/Processor.hpp/.cpp`: CPU reference processor that mirrors DCTL.
+  - Optional GPU: Metal (macOS), CUDA (Windows/Linux NVIDIA), OpenCL (fallback) behind feature flags.
+- `CMakeLists.txt` to build platform targets and output a valid `.ofx.bundle`.
+- Bundle metadata: `Contents/Info.plist` (macOS) and `bundle.ofx/Contents/Info.plist` per OFX spec across platforms.
 
-## Coding Conventions (C++)
-- **Pipeline:** The original DCTL image processing pipeline must be strictly followed.
-- **Style:** Adhere to modern C++ best practices.
-- **GPU Kernels:** Implement GPU-accelerated code using CUDA, Metal, and OpenCL for cross-host compatibility.
-- **OFX API:** Use the OFX C++ support libraries for interaction with the host.
-- **Presets:** Presets should be implemented in a non-destructive way, mirroring the logic of the original DCTL.
+## Build Summary
+- Use CMake: `cmake -S . -B build && cmake --build build --config Release`.
+- Include OpenFX headers from `docs/vendor/vendor/openfx/include` or a submodule path. Do not assume system installs.
+- Packaging rules, export names, and install paths: see `docs/development/BUILDING_OFX.md`.
 
-## Testing & Safety
-- **Identity:** With default parameters, the plugin should produce output that is identical to the input (within floating-point tolerances).
-- **NaN Prevention:** Ensure that mathematical operations (e.g., pow, log) are safe and do not produce NaNs.
+## Parameter Contract
+- Implement exactly what’s specified in `docs/development/PLUGIN_SPEC.md`.
+- Defaults must yield near-identity output (floating-point tolerance).
+- Preserve the pipeline order from README and PLUGIN_SPEC; do not reorder without a spec change.
 
-## Commits & PRs
-- Use Conventional Commits (`feat:`, `fix:`, `docs:`, etc.).
-- Update `README.md` and `docs/` for any user-facing changes.
+## Performance & Safety
+- Avoid NaNs/Infs: guard divisions, logs, and powers; clamp only where spec permits.
+- Tile or scanline render; support multi-threading via OfxMultiThread suite.
+- Respect ROI/ROD, pixel aspect, premult, and `kOfxImageEffectPropRenderThreadSafety`.
 
-## Authoritative References
-- **OFX API:** The primary reference is the OpenFX Image Effect API specification. The necessary headers are in `docs/vendor/vendor/openfx/`.
-- **DCTL Logic:** The `.dctl` files in `dctl_reference/` are the authoritative source for the image processing algorithms.
-- **Resolve DCTL Docs:** The vendor documentation in `docs/vendor/vendor/bmd-dctl/` can be used to understand the original DCTL implementation details.
+## Host Compatibility
+- Test priority: Resolve (primary), Natron (reference), others opportunistically.
+- Support `kOfxImageEffectContextFilter` initially; defer custom interacts until core is stable.
+- Avoid host-specific behavior unless guarded; adhere to OFX spec.
+
+## Installation Paths
+- macOS: `/Library/OFX/Plugins/`
+- Windows: `C:\\Program Files\\Common Files\\OFX\\Plugins\\`
+- Linux: `/usr/OFX/Plugins/`
+
+## Checklists
+Build
+- CMake config detects platform and sets correct bundle layout.
+- Includes OpenFX headers from repo path; exports correct symbols.
+
+Runtime
+- Parameters enumerate/persist; defaults render identity; respects tiles and bounds.
+- No out-of-range reads; honors pixel depth; reports capabilities accurately.
+
+QA
+- Compare CPU implementation against DCTL outputs on sample frames.
+- Validate presets load and produce bounded outputs; verify no NaNs/Infs.
+
+## References
+- OpenFX spec and headers: `docs/vendor/vendor/openfx/`
+- DCTL reference logic: `dctl_reference/`
+- Additional notes: `docs/vendor/CODING_GUIDE.md`, `docs/vendor/API.md`
+
+## Conventions
+- Conventional Commits; focused PRs; keep style consistent with the repo.
+- Update `README.md` and relevant docs for user-visible changes.
+

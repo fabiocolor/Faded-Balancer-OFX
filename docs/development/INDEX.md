@@ -1,25 +1,23 @@
 Internal Knowledge Index
 
 OpenFX (Spec + Guides)
-- HTML (latest): `internal/docs/vendor/openfx/openfx-docs-html/openfx-latest/index.html`
-- PDF (latest): `internal/docs/vendor/openfx/openfx-docs-latest.pdf`
-- Programming Guide (single page): `internal/docs/vendor/openfx/openfx_programming_guide.html`
+- HTML (latest): `docs/vendor/vendor/openfx/openfx-docs-html/openfx-latest/index.html`
+- Programming Guide (single page): `docs/vendor/vendor/openfx/openfx_programming_guide.html`
 
 OpenFX API Headers
-- `internal/reference/openfx-headers/*.h`
+- `docs/development/reference/openfx-headers/*.h`
 
 OpenFX Example Plugins (official)
-- `internal/reference/openfx-examples/` (subset from ASWF repo)
-- README: `internal/reference/openfx-examples/README.md`
+- `docs/development/reference/openfx-examples/` (if present)
+- README: `docs/development/reference/openfx-examples/README.md`
 
 DaVinci Resolve (Host)
-- README: `internal/hosts/resolve/README.md`
-- Place SDK under: `internal/hosts/resolve/SDK/` (user-supplied)
+- README: `docs/development/hosts/resolve/README.md`
+- Place SDK under: `docs/development/hosts/resolve/SDK/` (user-supplied, not versioned)
 
 Filmworkz Phoenix / Nucoda (Host)
-- README: `internal/hosts/phoenix/README.md`
-- Place docs/SDK under: `internal/hosts/phoenix/` (user-supplied)
+- README: `docs/development/hosts/phoenix/README.md`
+- Place docs/SDK under: `docs/development/hosts/phoenix/` (user-supplied, not versioned)
 
 DCTL (Resolve)
-- BMD DCTL README: `internal/docs/vendor/bmd-dctl/README.md`
-
+- BMD DCTL README: `docs/vendor/vendor/bmd-dctl/README.md`

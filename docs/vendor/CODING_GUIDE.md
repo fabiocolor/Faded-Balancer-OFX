@@ -9,6 +9,6 @@ MAINTAINER ONLY: Internal coding rules and pre-review checklists for the C++ OFX
 - **Performance:** Write efficient, GPU-accelerated code using CUDA, Metal, and OpenCL.
 
 ## Authoritative References
-- **OFX API Specification:** `internal/docs/vendor/openfx/`
-- **DCTL Logic Reference:** The `.dctl` files in the root directory.
-- **Project Specification:** `internal/docs/SPECIFICATION.md`
+- **OFX API Specification:** `docs/vendor/vendor/openfx/`
+- **DCTL Logic Reference:** `dctl_reference/` directory.
+- **Project Specification:** `docs/development/PLUGIN_SPEC.md`

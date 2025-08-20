@@ -24,5 +24,5 @@ Parameters are organized into the following groups, matching the plugin's UI:
 
 ## Notes
 - The C++ implementation should define these parameters using the OFX Image Effect API.
-- The parameter names and ranges should be consistent with the reference DCTL implementation.
-- For detailed information on the OFX API, consult the official OpenFX documentation.
+- The parameter names and ranges must follow `docs/development/PLUGIN_SPEC.md` and the DCTL reference.
+- For detailed information on the OFX API, consult the official OpenFX documentation in `docs/vendor/vendor/openfx/`.
