@@ -1,6 +1,6 @@
 # FadedBalancerOFX
 
-![Version](https://img.shields.io/badge/version-v1.4.0-blue)
+![Version](https://img.shields.io/badge/version-v1.5.0--beta.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![Donate](https://img.shields.io/badge/donate-PayPal-blue.svg)](https://paypal.me/fabiocolor)
 
@@ -10,13 +10,18 @@
   <a href="docs/FAQ.md">FAQ</a>
 </p>
 
-A DaVinci Resolve DCTL OFX plugin for balancing RGB channels and correcting faded film scans. It provides accessible and flexible tools for channel adjustment, mixing, and restoration preparation.
+A standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts. It provides accessible and flexible tools for channel adjustment, mixing, and restoration preparation.
+
+This project is currently under development, transitioning from a DCTL-based tool to a compiled C++ OFX plugin for wider compatibility and performance. The existing `.dctl` files serve as the reference for the plugin's image processing logic.
 
 ---
 
 ### Version
 
-**Current: v1.4.0** (previous public base was v1.3.0; earlier versions in `previous_versions/`)
+**Current: v1.5.0-beta.1** (previous public base was v1.4.0; earlier versions in `previous_versions/`)
+
+#### What's New in v1.5.0-beta.1 (Experimental)
+- **Channel Mixer:** Added a full 3x3 RGB channel mixer for advanced color corrections and creative effects, such as highlight recovery. This feature is currently available in the `FadedBalancerOFX_Experimental.dctl` file.
 
 #### What's New in v1.4.0
 - Added non-destructive preset system (10 starter corrective presets; toggling back to None restores baseline UI state).
@@ -42,6 +47,7 @@ A DaVinci Resolve DCTL OFX plugin for balancing RGB channels and correcting fade
 -   **Global & Per-Channel Balance:** Adjust Lift, Gamma, and Gain for all channels together or individually.
 -   **Preserve Luminance (⚖):** Optional re-normalization of luma after per-channel adjustments.
 -   **Channel Mixing:** Min/Max composites (e.g., `Red = min(Red, Green)` or `Blue = max(Blue, Green)`), deterministic and invertible.
+-   **Channel Mixer:** A full 3x3 RGB channel mixer for advanced corrections and creative effects. This can be used for tasks like highlight recovery in clipped channels.
 -   **Channel Replace & Removal:** Replace a channel's data with another or remove a channel entirely (previously labeled Copy).
 -   **Optional Cineon Output:** Linear → Cineon-like log inspection mode (not a color managed export transform).
  -   **Presets (v1.4.0):** Non-destructive internal presets that modify only temporary variables; UI slider values remain untouched. See `docs/presets_companion.md` for preset descriptions and guidance.
@@ -52,10 +58,11 @@ A DaVinci Resolve DCTL OFX plugin for balancing RGB channels and correcting fade
 3. Fade Correction (contrast + saturation nudge)
 4. Per-Channel Adjust (R/G/B)
 5. Optional Preserve Luminance (post per-channel only)
-6. Mixing (Darken / Lighten via min/max)
-7. Replace (explicit channel copy)
-8. Removal (zero out channels)
-9. Optional Output to Cineon Log
+6. Channel Mixer
+7. Mixing (Darken / Lighten via min/max)
+8. Replace (explicit channel copy)
+9. Removal (zero out channels)
+10. Optional Output to Cineon Log
 
 Identity: defaults with preset=None produce output ≈ input (floating point tolerance). Do not reorder without spec update.
 
@@ -159,10 +166,10 @@ Developed by Fabio Bedoya.
 
 ### Contact
 
-- **Email:** [info@fabiocolor.com](mailto:info@fabiocolor.com)
-- **Instagram:** [@fabiocolor](https://www.instagram.com/fabiocolor)
-- **LinkedIn:** [Fabio Bedoya](https://www.linkedin.com/in/fabiobedoya/)
-- **YouTube:** [@fabiocolor](https://www.youtube.com/@fabiocolor)
+-   **Email:** [info@fabiocolor.com](mailto:info@fabiocolor.com)
+-   **Instagram:** [@fabiocolor](https://www.instagram.com/fabiocolor)
+-   **LinkedIn:** [Fabio Bedoya](https://www.linkedin.com/in/fabiobedoya/)
+-   **YouTube:** [@fabiocolor](https://www.youtube.com/@fabiocolor)
 
 ---
 

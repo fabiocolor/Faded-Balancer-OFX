@@ -4,38 +4,43 @@ This document provides context for the Gemini AI assistant to understand and int
 
 ## Project Overview
 
-FadedBalancerOFX is a DaVinci Resolve DCTL OFX plugin for balancing RGB channels and correcting faded film scans. It provides accessible and flexible tools for channel adjustment, mixing, and restoration preparation.
+FadedBalancerOFX is a standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts.
 
-The core of the project is the DCTL code, written in a C-like language that DaVinci Resolve understands. The main plugin file is `FadedBalancerOFX.dctl`.
+The project is transitioning from a DCTL-based tool to a compiled C++ OFX plugin. The core image processing logic is being ported from the existing `.dctl` files, which now serve as a reference. The final product will be a compiled `.ofx.bundle` that can be installed in any OFX-compatible host.
 
 ## Key Conventions
 
-*   **Pipeline Order:** The image processing pipeline is fixed and should not be reordered: presets → global → fadeCorrection → per‑channel (+ optional luminance preserve) → mixing (darken/lighten) → replace → removal → optional Cineon output.
-*   **Presets:** Presets are non-destructive and only modify local `p_` variables. They must never overwrite UI parameter values directly.
-*   **Float Literals:** Float literals must always be `f` suffixed for GPU safety (e.g., `1.0f`).
-*   **Vendor Intrinsics:** Use vendor intrinsics only: `_powf`, `_fminf`, `_fmaxf`, `_clampf`, `_mix`, `_log10f`.
-*   **UI Parameters:** UI parameters are defined with `DEFINE_UI_PARAMS` in grouped sections. Preserve ordering to avoid shifting existing Resolve layouts.
+*   **Pipeline Order:** The image processing pipeline from the original DCTL is canonical and must be preserved: presets → global → fadeCorrection → per‑channel (+ optional luminance preserve) → mixing (darken/lighten) → replace → removal → optional Cineon output.
+*   **C++ Implementation:** The C++ code should be modern, efficient, and cross-platform (Windows, macOS, Linux). Use the OFX C++ support libraries where appropriate.
+*   **GPU Acceleration:** The plugin should be GPU-accelerated using CUDA, Metal, and OpenCL for maximum performance, following the patterns in the OFX SDK examples.
+*   **UI Parameters:** UI parameters will be defined using the OFX API. The layout and grouping should match the original DCTL plugin's UI.
 
 ## Building and Running
 
-This is not a typical code project with a build system. The `.dctl` files are the final product and can be used directly in DaVinci Resolve.
+The project is built from C++ source files into a `.ofx.bundle`.
+
+**Building:**
+
+1.  Set up a C++ development environment (Visual Studio on Windows, Xcode on macOS, GCC/Clang on Linux).
+2.  Use the provided build scripts or project files (e.g., Makefile, CMake, Xcode project) to compile the plugin.
+3.  The build process will generate a `FadedBalancerOFX.ofx.bundle` directory.
 
 **Installation:**
 
-1.  Download `FadedBalancerOFX.dctl`.
-2.  Place it in your DaVinci Resolve LUT folder:
-    *   **macOS:** `/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/`
-    *   **Windows:** `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\LUT\`
-3.  Restart DaVinci Resolve.
-4.  In the Color page, add a "DCTL" effect to a node and select `FadedBalancerOFX` from the dropdown menu.
+1.  Copy the `FadedBalancerOFX.ofx.bundle` directory to the appropriate OFX plugins folder:
+    *   **macOS:** `/Library/OFX/Plugins/`
+    *   **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
+    *   **Linux:** `/usr/OFX/Plugins/`
+2.  Restart your OFX host application (e.g., DaVinci Resolve).
+3.  The plugin will appear in the host's effects library.
 
 **Validation:**
 
-The project includes Python scripts for validation. To run them, you will need Python 3 installed.
-
+The project includes Python scripts for validation.
 *   `python3 tools/validate_presets.py presets/presets.json`: Validates the presets in `presets/presets.json`.
-*   `python3 tools/verify_vendor_readme.py`: Verifies that the internal vendor documentation is the single source of truth for DCTL keywords.
 
-## Authoritative Vendor Reference
+## Authoritative References
 
-Before planning, advising on, or implementing any DCTL-related feature, you MUST first consult the authoritative Blackmagic Design DCTL reference stored under `internal/docs/vendor/bmd-dctl/`. This is the single source of truth for DCTL capabilities (e.g., file access, LUT handling, available functions). Do not rely on general knowledge; always verify against this local documentation.
+*   **OFX API:** The OpenFX Image Effect API specification is the primary reference for the plugin's structure, UI, and interaction with the host. The header files are located in `internal/docs/vendor/openfx/`.
+*   **DCTL Logic:** The original `.dctl` files (`FadedBalancerOFX.dctl`, `FadedBalancerOFX_Experimental.dctl`) are the authoritative reference for the image processing algorithms and pipeline order.
+*   **Resolve DCTL Docs:** The Blackmagic Design DCTL reference in `internal/docs/vendor/bmd-dctl/` can be consulted to understand the original implementation context and behavior of DCTL-specific functions.

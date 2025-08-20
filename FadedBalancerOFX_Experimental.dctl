@@ -1,4 +1,4 @@
-// FadedBalancerOFX v1.4.0
+// FadedBalancerOFX v1.5.0-beta.1
 // DaVinci Resolve DCTL plugin to rebalance RGB for faded film scans.
 //
 // Pipeline (per-pixel): presets → global → fade → per-channel → (optional preserve luminance) → channel mixer → mixing (darken/lighten) → replace → removal → (optional linear→Cineon) output
