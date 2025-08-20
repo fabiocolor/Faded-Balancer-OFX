@@ -5,7 +5,7 @@ Checks that numeric preset values lie within the UI parameter ranges defined in
 `FadedBalancerOFX.dctl` and flags "very extreme" values (configurable).
 
 Usage:
-    python3 tools/validate_presets.py presets/presets_auto.json
+    python3 tools/validate_presets.py docs/resources/presets/presets.json
 
 This script is intentionally read-only and does not modify any files.
 """

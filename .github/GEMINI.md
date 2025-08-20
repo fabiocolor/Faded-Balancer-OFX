@@ -37,10 +37,10 @@ The project is built from C++ source files into a `.ofx.bundle`.
 **Validation:**
 
 The project includes Python scripts for validation.
-*   `python3 tools/validate_presets.py presets/presets.json`: Validates the presets in `presets/presets.json`.
+*   `python3 tools/validate_presets.py docs/resources/presets/presets.json`: Validates the presets in `docs/resources/presets/presets.json`.
 
 ## Authoritative References
 
-*   **OFX API:** The OpenFX Image Effect API specification is the primary reference for the plugin's structure, UI, and interaction with the host. The header files are located in `internal/docs/vendor/openfx/`.
-*   **DCTL Logic:** The original `.dctl` files (`FadedBalancerOFX.dctl`, `FadedBalancerOFX_Experimental.dctl`) are the authoritative reference for the image processing algorithms and pipeline order.
-*   **Resolve DCTL Docs:** The Blackmagic Design DCTL reference in `internal/docs/vendor/bmd-dctl/` can be consulted to understand the original implementation context and behavior of DCTL-specific functions.
+*   **OFX API:** The OpenFX Image Effect API specification is the primary reference for the plugin's structure, UI, and interaction with the host. The header files are located in `docs/vendor/vendor/openfx/`.
+*   **DCTL Logic:** The original `.dctl` files (`dctl_reference/FadedBalancerOFX.dctl`, `dctl_reference/FadedBalancerOFX_Experimental.dctl`) are the authoritative reference for the image processing algorithms and pipeline order.
+*   **Resolve DCTL Docs:** The Blackmagic Design DCTL reference in `docs/vendor/vendor/bmd-dctl/` can be consulted to understand the original implementation context and behavior of DCTL-specific functions.
