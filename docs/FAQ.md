@@ -44,7 +44,11 @@ Short answers for colorists and restoration technicians. For technical notes con
 
 <details>
 <summary>Install:</summary>
-- Put `FadedBalancerOFX.dctl` in Resolve's LUT/DCTL folder and restart.
+- Build the C++ source code to generate the `FadedBalancerOFX.ofx.bundle`.
+- Copy the `.ofx.bundle` to the OFX plugins directory on your system and restart DaVinci Resolve.
+  - **macOS:** `/Library/OFX/Plugins/`
+  - **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
+  - **Linux:** `/usr/OFX/Plugins/`
 </details>
 
 For detailed examples and technical notes contact info@fabiocolor.com.
