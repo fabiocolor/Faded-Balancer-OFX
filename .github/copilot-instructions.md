@@ -17,6 +17,7 @@ Purpose: Enable AI coding agents to safely extend and maintain the C++ OFX plugi
 - **Binary Naming:** CRITICAL - Binary MUST have `.ofx` extension (e.g., `FadedBalancerPro.ofx`)
 - **Bundle Structure:** Clean bundle with NO Info.plist (interferes with discovery)
 - **Plugin Category:** "FabioColor" (company branding)
+- **OFX Installation:** CRITICAL - Install to BOTH `/Library/OFX/Plugins/` AND `~/Library/OFX/Plugins/` for maximum compatibility
 
 ### ❌ AVOID THESE APPROACHES - CONFIRMED BROKEN
 - **Raw OFX C API:** Complex, causes compilation and host discovery issues
@@ -55,8 +56,13 @@ Purpose: Enable AI coding agents to safely extend and maintain the C++ OFX plugi
 2. **CRITICAL:** Set `OUTPUT_NAME FadedBalancerPro.ofx` (must include .ofx extension)
 3. Build: `cd build && make` produces working `FadedBalancerPro.ofx.bundle`
 4. **CRITICAL:** Remove Info.plist and PkgInfo from bundle after build
-5. Deploy: Bundle appears automatically in DaVinci Resolve
-6. Test: Plugin loads and shows UI successfully
+5. **CRITICAL OFX INSTALLATION:** Always install to BOTH locations to ensure compatibility:
+   - System: `sudo cp -R plugin.ofx.bundle "/Library/OFX/Plugins/"`
+   - User: `cp -R plugin.ofx.bundle "~/Library/OFX/Plugins/"`
+   - Check for conflicts: Remove old versions from both locations before installing
+   - Verify: `ls -la /Library/OFX/Plugins/ && ls -la ~/Library/OFX/Plugins/`
+6. Deploy: Bundle appears automatically in DaVinci Resolve
+7. Test: Plugin loads and shows UI successfully
 
 ### PARAMETER IMPLEMENTATION PATTERN
 ```cpp
@@ -79,6 +85,23 @@ param->setHint("Restore contrast & color fade");
 - **NaN Prevention:** Use `std::max(value, 1e-9f)` before `pow()` operations
 - **Range Clamping:** All outputs clamped to [0,1] for standard color ranges
 - **Preset Non-Destructiveness:** Presets modify processing values, not UI sliders
+
+## OFX Installation & Troubleshooting
+### Plugin Discovery Order (DaVinci Resolve)
+1. **User Directory:** `~/Library/OFX/Plugins/` (checked first)
+2. **System Directory:** `/Library/OFX/Plugins/` (checked second)
+
+### Installation Best Practices
+- **Always install to BOTH directories** for maximum host compatibility
+- **Use installation script:** `./tools/install_plugin.sh` automates proper dual installation
+- **Check for conflicts:** Remove old versions from both locations before installing new ones
+- **Verify architecture:** Ensure universal binary (x86_64 + arm64) with `file` command
+- **Bundle validation:** No Info.plist files, only `.ofx` binary with correct extension
+
+### Common Issues & Solutions
+- **Plugin not appearing:** Check both directories for conflicting versions
+- **Wrong version loading:** User directory takes precedence, check timestamps
+- **Host can't find plugin:** Verify binary has `.ofx` extension and correct permissions
 
 ## File Structure (CURRENT WORKING STATE - AUGUST 2025)
 ```
