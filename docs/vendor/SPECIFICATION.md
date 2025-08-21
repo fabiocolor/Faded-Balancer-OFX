@@ -1,8 +1,8 @@
-# MAINTAINER ONLY — Specification: FadedBalancerOFX
+# MAINTAINER ONLY — Specification: Faded Balancer PRO
 
 MAINTAINER ONLY: This specification is intended for maintainers and internal reviewers. Public-facing documentation must not link to files under `internal/`. For user-facing guidance, see `README.md` and `docs/*`.
 
-# Specification — FadedBalancerOFX
+# Specification — Faded Balancer PRO
 
 This file is the authoritative specification for maintainers. It contains the detailed pipeline order, constraints, and acceptance cues used to validate the behavior of the C++ OFX plugin.
 

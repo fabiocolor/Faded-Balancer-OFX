@@ -1,4 +1,4 @@
-# FadedBalancerOFX
+# Faded Balancer PRO
 
 ![Version](https://img.shields.io/badge/version-v1.5.0--beta.1-blue)
 
@@ -21,7 +21,7 @@ This project is transitioning from a DCTL-based tool to a compiled C++ OFX plugi
 **Current: v1.5.0-beta.1** (previous public base was v1.4.0; earlier versions in `previous_versions/`)
 
 #### What's New in v1.5.0-beta.1 (Experimental)
-- **Channel Mixer:** Added a full 3x3 RGB channel mixer for advanced color corrections and creative effects, such as highlight recovery. This feature is currently available in the `FadedBalancerOFX_Experimental.dctl` file.
+- **Channel Mixer:** Added a full 3x3 RGB channel mixer for advanced color corrections and creative effects, such as highlight recovery. This feature is currently available in the `FadedBalancerPro_Experimental.dctl` file.
 
 #### What's New in v1.4.0
 - Added non-destructive preset system (10 starter corrective presets; toggling back to None restores baseline UI state).
@@ -106,7 +106,7 @@ Here are a few examples showcasing the plugin's effectiveness in correcting fade
 
 ### Intended Use
 
-FadedBalancerOFX is designed for archivists, restoration specialists, and anyone working with digitally scanned film that exhibits dye fading or other channel imbalances. While it cannot restore lost color information, it provides the essential tools to neutralize color casts and prepare footage for further restoration work.
+Faded Balancer PRO is designed for archivists, restoration specialists, and anyone working with digitally scanned film that exhibits dye fading or other channel imbalances. While it cannot restore lost color information, it provides the essential tools to neutralize color casts and prepare footage for further restoration work.
 
 ---
 
@@ -143,7 +143,7 @@ For common questions and troubleshooting, see the FAQ: `docs/user/FAQ.md`.
 
 For a visual guide on how to use the plugin, check out the video tutorial below:
 
-[![FadedBalancerOFX Video Tutorial](https://img.youtube.com/vi/ATPkq5BHs-A/maxresdefault.jpg)](https://youtu.be/ATPkq5BHs-A)
+[![Faded Balancer PRO Video Tutorial](https://img.youtube.com/vi/ATPkq5BHs-A/maxresdefault.jpg)](https://youtu.be/ATPkq5BHs-A)
 
 
 

@@ -1,4 +1,4 @@
-# Building the FadedBalancer OpenFX Plugin
+# Building the Faded Balancer PRO OpenFX Plugin
 
 This guide describes how to build and package the C++ OpenFX Image Effect plugin across macOS, Windows, and Linux, and how to install it into common hosts like DaVinci Resolve and Natron.
 
@@ -28,60 +28,60 @@ You can scaffold these using the details below.
 ## Bundle Layout by Platform
 
 macOS
-- `FadedBalancerOFX.ofx.bundle/`
+- `FadedBalancerPro.ofx.bundle/`
   - `Contents/Info.plist` — CFBundle metadata per OFX guidelines
-  - `Contents/MacOS/FadedBalancerOFX` — Mach-O binary (no extension)
+  - `Contents/MacOS/FadedBalancerPro` — Mach-O binary (no extension)
   - `Contents/Resources/` — optional icons/docs
 
 Windows
-- `FadedBalancerOFX.ofx.bundle/`
+- `FadedBalancerPro.ofx.bundle/`
   - `Contents/Info.plist`
-  - `Contents/Win64/FadedBalancerOFX.ofx.dll` — plugin binary
+  - `Contents/Win64/FadedBalancerPro.ofx.dll` — plugin binary
 
 Linux
-- `FadedBalancerOFX.ofx.bundle/`
+- `FadedBalancerPro.ofx.bundle/`
   - `Contents/Info.plist`
-  - `Contents/Linux-x86-64/FadedBalancerOFX.ofx.so` — plugin binary
+  - `Contents/Linux-x86-64/FadedBalancerPro.ofx.so` — plugin binary
 
 Info.plist
-- Include: bundle name, identifier (e.g., `com.fabiocolor.FadedBalancerOFX`), version, plugin type `OfxImageEffect`.
+- Include: bundle name, identifier (e.g., `com.fabiocolor.FadedBalancerPro`), version, plugin type `OfxImageEffect`.
 - See the OpenFX docs in `docs/vendor/vendor/openfx/` for keys and examples.
 
 ## Minimal CMake Skeleton
 ```
 cmake_minimum_required(VERSION 3.18)
-project(FadedBalancerOFX CXX)
+project(FadedBalancerPro CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/docs/vendor/vendor/openfx/include")
 
-add_library(FadedBalancerOFX SHARED
+add_library(FadedBalancerPro SHARED
   src/Plugin.cpp
   src/Parameters.cpp
   src/Processor.cpp)
 
-target_include_directories(FadedBalancerOFX PRIVATE ${OFX_INCLUDE} src)
+target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
 
 # Platform-specific bundle output
 if(APPLE)
-  set_target_properties(FadedBalancerOFX PROPERTIES
-    OUTPUT_NAME FadedBalancerOFX
+  set_target_properties(FadedBalancerPro PROPERTIES
+    OUTPUT_NAME FadedBalancerPro
     BUNDLE TRUE
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerOFX.ofx.bundle/Contents/MacOS")
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/MacOS")
   # Install Info.plist
-  add_custom_command(TARGET FadedBalancerOFX POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:FadedBalancerOFX>/../"
+  add_custom_command(TARGET FadedBalancerPro POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:FadedBalancerPro>/../"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_SOURCE_DIR}/resources/Info.plist"
-      "$<TARGET_FILE_DIR:FadedBalancerOFX>/../Info.plist")
+      "$<TARGET_FILE_DIR:FadedBalancerPro>/../Info.plist")
 elseif(WIN32)
-  set_target_properties(FadedBalancerOFX PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerOFX.ofx.bundle/Contents/Win64"
-    OUTPUT_NAME FadedBalancerOFX.ofx)
+  set_target_properties(FadedBalancerPro PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/Win64"
+    OUTPUT_NAME FadedBalancerPro.ofx)
 elseif(UNIX)
-  set_target_properties(FadedBalancerOFX PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerOFX.ofx.bundle/Contents/Linux-x86-64"
-    OUTPUT_NAME FadedBalancerOFX.ofx)
+  set_target_properties(FadedBalancerPro PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/Linux-x86-64"
+    OUTPUT_NAME FadedBalancerPro.ofx)
 endif()
 ```
 

@@ -3,8 +3,8 @@
 Audience: AI/code agents contributing C++ for the OpenFX plugin targeting DaVinci Resolve, Natron, and other OFX hosts.
 
 ## Goals
-- Produce a cross-platform OpenFX Image Effect plugin that implements the FadedBalancer pipeline from the DCTL reference.
-- Ship as `FadedBalancerOFX.ofx.bundle` (macOS) / `.ofx.bundle` containing `.dll` (Windows) / `.so` (Linux).
+- Produce a cross-platform OpenFX Image Effect plugin that implements the Faded Balancer PRO pipeline from the DCTL reference.
+- Ship as `FadedBalancerPro.ofx.bundle` (macOS) / `.ofx.bundle` containing `.dll` (Windows) / `.so` (Linux).
 
 ## Repo Structure (relevant)
 - `dctl_reference/`: Authoritative image processing logic and parameters.

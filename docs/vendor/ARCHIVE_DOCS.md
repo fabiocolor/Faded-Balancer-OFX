@@ -15,7 +15,7 @@ publish it.
 
 ## Coding Guide (extracted)
 
-Concise coding rules and safe examples for editing `FadedBalancerOFX.dctl`.
+Concise coding rules and safe examples for editing `FadedBalancerPro.dctl`.
 
 Core rules
 - Keep the transform pure and per-pixel: no global state or cross-pixel communication.

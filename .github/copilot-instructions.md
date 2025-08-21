@@ -1,4 +1,4 @@
-# Copilot Project Instructions — Faded-Balancer-OFX
+# Copilot Project Instructions — Faded-Balancer-PRO
 
 Purpose: Enable AI coding agents to safely extend and maintain the C++ OFX plugin.
 
