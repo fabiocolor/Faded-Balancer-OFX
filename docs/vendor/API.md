@@ -2,7 +2,7 @@
 
 ## OFX Plugin API — Public Parameters
 
-This document outlines the public parameters for the FadedBalancerOFX plugin, as exposed through the OFX API.
+This document outlines the public parameters for the Faded Balancer PRO plugin, as exposed through the OFX API.
 
 ### Parameter Groups
 Parameters are organized into the following groups, matching the plugin's UI:

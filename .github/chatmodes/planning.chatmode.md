@@ -26,7 +26,7 @@ Repository-specific guidance (must be enforced in plans):
 
 - Follow the project-level rules in `.github/copilot-instructions.md` (DCTL pipeline ordering, float literal `f` suffix, helper naming, preset non-destructive pattern, vendor-check requirement, bumping version & archiving previous version, etc.). Refer to that file — do not paste its private content.
 - When vendor-specific behavior is critical (DCTL intrinsics, signatures, or limits), include a vendor check step that references `internal/docs/vendor/bmd-dctl/README.md` and requires confirmation before code changes.
-- Preserve deterministic pipeline order for `FadedBalancerOFX.dctl` and avoid introducing multi-file refactors unless the plan justifies them and includes a migration/rollback path.
+- Preserve deterministic pipeline order for `FadedBalancerPro.dctl` and avoid introducing multi-file refactors unless the plan justifies them and includes a migration/rollback path.
 
 Output format and level of detail:
 
@@ -46,7 +46,7 @@ Forbidden actions for this mode:
 
 Example short prompt to use this mode effectively:
 
-"Plan a safe change to add a new per-channel midtones control to `FadedBalancerOFX.dctl`. Produce an implementation plan scoped to a single PR, list files to change, tests to add, and steps for vendor verification. Keep the change reversible."
+"Plan a safe change to add a new per-channel midtones control to `FadedBalancerPro.dctl`. Produce an implementation plan scoped to a single PR, list files to change, tests to add, and steps for vendor verification. Keep the change reversible."
 
 
 ---

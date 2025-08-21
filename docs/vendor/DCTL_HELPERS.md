@@ -12,7 +12,7 @@ maintainers. This file is intentionally private and should remain inside
 
 ## Goals
 - Provide copy-paste-ready, vendor-safe snippets for common operations used in
-  `FadedBalancerOFX.dctl`.
+  `FadedBalancerPro.dctl`.
 - Emphasize domain guards, float `f` suffix, and use only vendor intrinsics.
 
 ## safe_pow (domain-guarded power)
@@ -68,7 +68,7 @@ __DEVICE__ float3 applyLGGH3(float3 c, float3 offset, float3 shadows, float3 mid
 ```
 
 Notes:
-- This snippet is intentionally conservative. When porting into `FadedBalancerOFX.dctl`, match the existing `applyLGGO` behavior exactly.
+- This snippet is intentionally conservative. When porting into `FadedBalancerPro.dctl`, match the existing `applyLGGO` behavior exactly.
 
 ## linearToCineon (per-channel inspection mapping)
 Simple, non-destructive mapping to a Cineon-like log for inspection scopes. This should
@@ -91,7 +91,7 @@ __DEVICE__ float3 linearToCineon3(float3 c) {
 ```
 
 Notes:
-- This is an inspection mapping only. Do not use as a final clamp. Implementation in `FadedBalancerOFX.dctl` should mirror the vendor-approved encoding when present.
+- This is an inspection mapping only. Do not use as a final clamp. Implementation in `FadedBalancerPro.dctl` should mirror the vendor-approved encoding when present.
 
 ## Safe min/max mixing helpers
 Use vendor intrinsics for deterministic Darken/Lighten (min/max) operations.
@@ -102,7 +102,7 @@ __DEVICE__ float3 lightenWith(float3 a, float3 b) { return (float3)(_fmaxf(a.x, 
 ```
 
 ## Quick usage & tests (manual in Resolve)
-- Copy these helpers into `FadedBalancerOFX.dctl` inside a helper section above `transform()`.
+- Copy these helpers into `FadedBalancerPro.dctl` inside a helper section above `transform()`.
 - Verify identity: include helpers but keep default UI values; output must ≈ input.
 - Verify safe_pow: pass small positives (1e-6f) and ensure no NaNs on GPU backends.
 

@@ -1,10 +1,10 @@
-# Qwen Project Instructions — Faded-Balancer-OFX
+# Qwen Project Instructions — Faded-Balancer-PRO
 
-This document provides context for the Qwen AI assistant to understand and interact with the FadedBalancerOFX project.
+This document provides context for the Qwen AI assistant to understand and interact with the Faded Balancer PRO project.
 
 ## Project Overview
 
-FadedBalancerOFX is a standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts.
+Faded Balancer PRO is a standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts.
 
 The project is transitioning from a DCTL-based tool to a compiled C++ OFX plugin. The core image processing logic is being ported from the existing `.dctl` files, which now serve as a reference. The final product will be a compiled `.ofx.bundle` that can be installed in any OFX-compatible host.
 
@@ -23,11 +23,11 @@ The project is built from C++ source files into a `.ofx.bundle`.
 
 1.  Set up a C++ development environment (Visual Studio on Windows, Xcode on macOS, GCC/Clang on Linux).
 2.  Use the provided build scripts or project files (e.g., Makefile, CMake, Xcode project) to compile the plugin.
-3.  The build process will generate a `FadedBalancerOFX.ofx.bundle` directory.
+3.  The build process will generate a `Faded Balancer PRO.ofx.bundle` directory.
 
 **Installation:**
 
-1.  Copy the `FadedBalancerOFX.ofx.bundle` directory to the appropriate OFX plugins folder:
+1.  Copy the `Faded Balancer PRO.ofx.bundle` directory to the appropriate OFX plugins folder:
     *   **macOS:** `/Library/OFX/Plugins/`
     *   **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
     *   **Linux:** `/usr/OFX/Plugins/`
@@ -42,5 +42,5 @@ The project includes Python scripts for validation.
 ## Authoritative References
 
 *   **OFX API:** The OpenFX Image Effect API specification is the primary reference for the plugin's structure, UI, and interaction with the host. The header files are located in `internal/docs/vendor/openfx/`.
-*   **DCTL Logic:** The original `.dctl` files (`FadedBalancerOFX.dctl`, `FadedBalancerOFX_Experimental.dctl`) are the authoritative reference for the image processing algorithms and pipeline order.
+*   **DCTL Logic:** The original `.dctl` files (`Faded Balancer PRO.dctl`, `Faded Balancer PRO_Experimental.dctl`) are the authoritative reference for the image processing algorithms and pipeline order.
 *   **Resolve DCTL Docs:** The Blackmagic Design DCTL reference in `internal/docs/vendor/bmd-dctl/` can be consulted to understand the original implementation context and behavior of DCTL-specific functions.
