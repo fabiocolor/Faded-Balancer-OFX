@@ -12,12 +12,21 @@ endif()
 # OpenFX headers vendored in docs
 set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/docs/development/reference/openfx-headers")
 
-add_library(FadedBalancerPro MODULE
-  src/Plugin.cpp
-  src/Parameters.cpp
-  src/Processor.cpp)
+# Local OFX Support Library
+set(OFX_SUPPORT_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 
-target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
+add_library(FadedBalancerPro MODULE
+  src/FadedBalancerMinimal.cpp
+  lib/ofxsCore.cpp
+  lib/ofxsImageEffect.cpp
+  lib/ofxsInteract.cpp
+  lib/ofxsLog.cpp
+  lib/ofxsMultiThread.cpp
+  lib/ofxsParams.cpp
+  lib/ofxsProperty.cpp
+  lib/ofxsPropertyValidation.cpp)
+
+target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} ${OFX_SUPPORT_INCLUDE} src)
 
 # Reduce symbol visibility by default
 if (MSVC)
@@ -29,15 +38,11 @@ endif()
 # Platform-specific bundle output
 if(APPLE)
   set_target_properties(FadedBalancerPro PROPERTIES
-    OUTPUT_NAME FadedBalancerPro
+    OUTPUT_NAME FadedBalancerPro.ofx
     PREFIX ""
     SUFFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/MacOS")
-  add_custom_command(TARGET FadedBalancerPro POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:FadedBalancerPro>/../"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      "${CMAKE_SOURCE_DIR}/resources/Info.plist"
-      "$<TARGET_FILE_DIR:FadedBalancerPro>/../Info.plist")
+  # Don't copy Info.plist - it can interfere with OFX discovery
 elseif(WIN32)
   set_target_properties(FadedBalancerPro PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/Win64"

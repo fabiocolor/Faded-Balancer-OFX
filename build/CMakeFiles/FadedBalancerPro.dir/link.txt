@@ -1,1 +1,0 @@
-/usr/bin/c++  -arch arm64 -arch x86_64 -bundle -Wl,-headerpad_max_install_names -o FadedBalancerPro.ofx.bundle/Contents/MacOS/FadedBalancerPro CMakeFiles/FadedBalancerPro.dir/src/Plugin.cpp.o CMakeFiles/FadedBalancerPro.dir/src/Parameters.cpp.o CMakeFiles/FadedBalancerPro.dir/src/Processor.cpp.o

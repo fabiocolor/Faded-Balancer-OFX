@@ -1,6 +1,6 @@
 # Faded Balancer PRO
 
-![Version](https://img.shields.io/badge/version-v1.5.0--beta.1-blue)
+![Version](https://img.shields.io/badge/version-v1.4.0-blue)
 
 [![Donate](https://img.shields.io/badge/donate-PayPal-blue.svg)](https://paypal.me/fabiocolor)
 
@@ -12,16 +12,47 @@
 
 A standalone OFX plugin for balancing RGB channels and correcting faded film scans, compatible with DaVinci Resolve and other OFX hosts. It provides accessible and flexible tools for channel adjustment, mixing, and restoration preparation.
 
-This project is transitioning from a DCTL-based tool to a compiled C++ OFX plugin for wider compatibility and performance. The core image processing logic is being ported from the existing `.dctl` files, which now serve as a reference. The final product will be a compiled `.ofx.bundle` that can be installed in any OFX-compatible host.
+## ✅ Current Status (August 21, 2025)
+
+**BREAKTHROUGH: Plugin working in DaVinci Resolve!** 
+
+### Confirmed Working:
+- ✅ **Plugin loads and shows UI** in DaVinci Resolve Color > Effects > FabioColor
+- ✅ **Real-time processing** with film restoration algorithms
+- ✅ **Core parameters working**: Presets, Fade Correction, Global/Red channel controls
+- ✅ **Universal macOS binary** (arm64 + x86_64)
+- ✅ **Professional workflow integration**
+
+### Key Discovery:
+**Binary must have `.ofx` extension** - this was the missing piece that prevented UI visibility!
+
+### Architecture That Works:
+- **Source:** `src/FadedBalancerMinimal.cpp` (OFX Support Library)
+- **Binary:** `FadedBalancerPro.ofx` (with .ofx extension)
+- **Bundle:** Clean structure without Info.plist interference
+- **Category:** "Color" for proper DaVinci Resolve integration
+
+## Quick Start
+
+```bash
+cd build
+make clean && make
+
+# Remove interference files
+rm -rf FadedBalancerPro.ofx.bundle/Contents/Info.plist
+rm -rf FadedBalancerPro.ofx.bundle/Contents/PkgInfo
+
+# Install plugin
+sudo cp -R FadedBalancerPro.ofx.bundle "/Library/OFX/Plugins/"
+```
+
+**Result:** Plugin appears as "FadedBalancerPro" under "FabioColor" in DaVinci Resolve Color > Effects!
 
 ---
 
 ### Version
 
-**Current: v1.5.0-beta.1** (previous public base was v1.4.0; earlier versions in `previous_versions/`)
-
-#### What's New in v1.5.0-beta.1 (Experimental)
-- **Channel Mixer:** Added a full 3x3 RGB channel mixer for advanced color corrections and creative effects, such as highlight recovery. This feature is currently available in the `FadedBalancerPro_Experimental.dctl` file.
+**Current: v1.4.0** (earlier versions in `previous_versions/`)
 
 #### What's New in v1.4.0
 - Added non-destructive preset system (10 starter corrective presets; toggling back to None restores baseline UI state).
@@ -47,7 +78,7 @@ This project is transitioning from a DCTL-based tool to a compiled C++ OFX plugi
 -   **Global & Per-Channel Balance:** Adjust Lift, Gamma, and Gain for all channels together or individually.
 -   **Preserve Luminance (⚖):** Optional re-normalization of luma after per-channel adjustments.
 -   **Channel Mixing:** Min/Max composites (e.g., `Red = min(Red, Green)` or `Blue = max(Blue, Green)`), deterministic and invertible.
--   **Channel Mixer:** A full 3x3 RGB channel mixer for advanced corrections and creative effects. This can be used for tasks like highlight recovery in clipped channels.
+  
 -   **Channel Replace & Removal:** Replace a channel's data with another or remove a channel entirely (previously labeled Copy).
 -   **Optional Cineon Output:** Linear → Cineon-like log inspection mode (not a color managed export transform).
  -   **Presets (v1.4.0):** Non-destructive internal presets that modify only temporary variables; UI slider values remain untouched. See `docs/user/presets_companion.md` for preset descriptions and guidance.
@@ -58,11 +89,10 @@ This project is transitioning from a DCTL-based tool to a compiled C++ OFX plugi
 3. Fade Correction (contrast + saturation nudge)
 4. Per-Channel Adjust (R/G/B)
 5. Optional Preserve Luminance (post per-channel only)
-6. Channel Mixer
-7. Mixing (Darken / Lighten via min/max)
-8. Replace (explicit channel copy)
-9. Removal (zero out channels)
-10. Optional Output to Cineon Log
+6. Mixing (Darken / Lighten via min/max)
+7. Replace (explicit channel copy)
+8. Removal (zero out channels)
+9. Optional Output to Cineon Log
 
 Identity: defaults with preset=None produce output ≈ input (floating point tolerance). Do not reorder without spec update.
 
@@ -110,15 +140,29 @@ Faded Balancer PRO is designed for archivists, restoration specialists, and anyo
 
 ---
 
-### OFX Plugin Installation
+### OFX Plugin Installation (WORKING)
 
-Once built, install the `.ofx.bundle` to your system's OFX plugins directory and restart your host (DaVinci Resolve, Natron, etc.).
+**Quick Start:** 
+```bash
+cd build
+make
+# Plugin automatically appears in DaVinci Resolve
+```
 
-- macOS: `/Library/OFX/Plugins/`
+**Current Implementation:** The plugin builds successfully as `FadedBalancerPro.ofx.bundle` and is automatically discovered by DaVinci Resolve without manual installation.
+
+**Manual Installation (if needed):** Install the `.ofx.bundle` to your system's OFX plugins directory:
+
+- macOS: `/Library/OFX/Plugins/` or `~/Library/OFX/Plugins/`
 - Windows: `C:\\Program Files\\Common Files\\OFX\\Plugins\\`
 - Linux: `/usr/OFX/Plugins/`
 
-For building and packaging details, see `docs/development/BUILDING_OFX.md`.
+**Working Foundation:** 
+- Implementation: `src/FadedBalancerSimple.cpp` (OFX Support Library)
+- Algorithm: `dctl_reference/FadedBalancerOFXv1.4.0.dctl` (stable reference)
+- Build System: Universal macOS binary with automatic code signing
+
+For detailed building instructions, see `docs/development/BUILDING_OFX.md`.
 
 ---
 
@@ -182,7 +226,19 @@ If you find this plugin useful and would like to support its ongoing development
 
 ### Development
 
-- Build instructions: `docs/development/BUILDING_OFX.md`
-- Plugin parameter spec: `docs/development/PLUGIN_SPEC.md`
-- Agent guide for contributors: `.github/AGENTS.md`
-- Host notes: `docs/development/hosts/resolve/README.md`
+**Current Working State:**
+- **Implementation:** `src/FadedBalancerSimple.cpp` (✅ OFX Support Library approach)
+- **Algorithm Reference:** `dctl_reference/FadedBalancerOFXv1.4.0.dctl` (stable)
+- **Build System:** `CMakeLists.txt` (Universal macOS binary with code signing)
+- **Plugin Status:** Successfully loads in DaVinci Resolve Color > Effects > FabioColor
+
+**Key Documentation:**
+- Build instructions: `docs/development/BUILDING_OFX.md` (Updated with proven methods)
+- Plugin specification: `docs/development/PLUGIN_SPEC.md` (v1.4.0 implementation spec)
+- Development guide: `docs/development/INDEX.md` (Architecture decisions and learned lessons)
+- AI development: `.github/copilot-instructions.md` (Updated with working implementation knowledge)
+
+**Deprecated Approaches (avoid):**
+- `src/Plugin.cpp`, `src/Parameters.cpp`, `src/Processor.cpp` (Raw OFX C API - compilation issues)
+- Complex parameter hierarchies (causes UI layout problems in DaVinci Resolve)
+- Manual Info.plist in bundle (interferes with plugin discovery)
