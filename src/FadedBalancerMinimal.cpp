@@ -24,26 +24,34 @@ public:
     virtual void multiThreadProcessImages(OfxRectI p_ProcWindow);
     void setSrcImg(OFX::Image* p_SrcImg);
     void setGainValue(float gain);
-    void setFilmParams(float fadeCorrection, float globalOffset, float globalMidtones, 
-                      float redMidtones, float redHighlights, int preset);
+    void setFilmParams(float fadeCorrection, float globalOffset, float globalShadows, float globalMidtones, float globalHighlights,
+                      float redOffset, float redShadows, float redMidtones, float redHighlights,
+                      float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
+                      float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
+                      int preset, bool preserveLuminance);
 
 private:
     OFX::Image* _srcImg;
     float _gain;
     
-    // Film restoration parameters
+    // Film restoration parameters - expanded v1.4.0 set
     float _fadeCorrection;
-    float _globalOffset;
-    float _globalMidtones;
-    float _redMidtones;
-    float _redHighlights;
+    float _globalOffset, _globalShadows, _globalMidtones, _globalHighlights;
+    float _redOffset, _redShadows, _redMidtones, _redHighlights;
+    float _greenOffset, _greenShadows, _greenMidtones, _greenHighlights;
+    float _blueOffset, _blueShadows, _blueMidtones, _blueHighlights;
     int _preset;
+    bool _preserveLuminance;
 };
 
 ImageScaler::ImageScaler(OFX::ImageEffect& p_Instance)
     : OFX::ImageProcessor(p_Instance), _srcImg(nullptr), _gain(1.0f),
-      _fadeCorrection(0.0f), _globalOffset(0.0f), _globalMidtones(1.0f),
-      _redMidtones(1.0f), _redHighlights(1.0f), _preset(0)
+      _fadeCorrection(0.0f), 
+      _globalOffset(0.0f), _globalShadows(0.0f), _globalMidtones(1.0f), _globalHighlights(1.0f),
+      _redOffset(0.0f), _redShadows(0.0f), _redMidtones(1.0f), _redHighlights(1.0f),
+      _greenOffset(0.0f), _greenShadows(0.0f), _greenMidtones(1.0f), _greenHighlights(1.0f),
+      _blueOffset(0.0f), _blueShadows(0.0f), _blueMidtones(1.0f), _blueHighlights(1.0f),
+      _preset(0), _preserveLuminance(false)
 {
 }
 
@@ -130,15 +138,31 @@ void ImageScaler::setGainValue(float gain)
     _gain = gain;
 }
 
-void ImageScaler::setFilmParams(float fadeCorrection, float globalOffset, float globalMidtones, 
-                               float redMidtones, float redHighlights, int preset)
+void ImageScaler::setFilmParams(float fadeCorrection, float globalOffset, float globalShadows, float globalMidtones, float globalHighlights,
+                               float redOffset, float redShadows, float redMidtones, float redHighlights,
+                               float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
+                               float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
+                               int preset, bool preserveLuminance)
 {
     _fadeCorrection = fadeCorrection;
     _globalOffset = globalOffset;
+    _globalShadows = globalShadows;
     _globalMidtones = globalMidtones;
+    _globalHighlights = globalHighlights;
+    _redOffset = redOffset;
+    _redShadows = redShadows;
     _redMidtones = redMidtones;
     _redHighlights = redHighlights;
+    _greenOffset = greenOffset;
+    _greenShadows = greenShadows;
+    _greenMidtones = greenMidtones;
+    _greenHighlights = greenHighlights;
+    _blueOffset = blueOffset;
+    _blueShadows = blueShadows;
+    _blueMidtones = blueMidtones;
+    _blueHighlights = blueHighlights;
     _preset = preset;
+    _preserveLuminance = preserveLuminance;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -246,8 +270,11 @@ void FadedBalancerPlugin::setupAndProcess(ImageScaler& p_ImageScaler, const OFX:
     p_ImageScaler.setDstImg(dst.get());
     p_ImageScaler.setSrcImg(src.get());
     p_ImageScaler.setGainValue((float)gain);
-    p_ImageScaler.setFilmParams((float)fadeCorrection, (float)globalOffset, (float)globalMidtones,
-                               (float)redMidtones, (float)redHighlights, preset);
+    p_ImageScaler.setFilmParams((float)fadeCorrection, (float)globalOffset, 0.0f, (float)globalMidtones, 1.0f,
+                               0.0f, 0.0f, (float)redMidtones, (float)redHighlights,
+                               0.0f, 0.0f, 1.0f, 1.0f,  // green defaults
+                               0.0f, 0.0f, 1.0f, 1.0f,  // blue defaults
+                               preset, false);
     p_ImageScaler.setRenderWindow(p_Args.renderWindow);
     p_ImageScaler.process();
 }
