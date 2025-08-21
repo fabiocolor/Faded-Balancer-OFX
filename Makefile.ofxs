@@ -1,0 +1,36 @@
+UNAME_SYSTEM := $(shell uname -s)
+
+CXXFLAGS = -fvisibility=hidden -Idocs/development/hosts/resolve/Docs/Resolve/OpenFX/OpenFX-1.4/include -Idocs/development/hosts/resolve/Docs/Resolve/OpenFX/Support/include
+
+ifeq ($(UNAME_SYSTEM), Linux)
+	CXXFLAGS += -fPIC
+	LDFLAGS = -shared -fvisibility=hidden
+	BUNDLE_DIR = FadedBalancerOFXS.ofx.bundle/Contents/Linux-x86-64/
+else
+	ARCH_FLAGS = -arch arm64 -arch x86_64
+	CXXFLAGS += ${ARCH_FLAGS}
+	LDFLAGS = -bundle -fvisibility=hidden -F/Library/Frameworks -framework AppKit
+	LDFLAGS += ${ARCH_FLAGS}
+	BUNDLE_DIR = FadedBalancerOFXS.ofx.bundle/Contents/MacOS/
+endif
+
+FadedBalancerOFXS.ofx: FadedBalancerOFXS.o ofxsCore.o ofxsImageEffect.o ofxsInteract.o ofxsLog.o ofxsMultiThread.o ofxsParams.o ofxsProperty.o ofxsPropertyValidation.o
+	$(CXX) $^ -o $@ $(LDFLAGS)
+	mkdir -p $(BUNDLE_DIR)
+	cp FadedBalancerOFXS.ofx $(BUNDLE_DIR)
+
+FadedBalancerOFXS.o: src/FadedBalancerOFXS.cpp
+	$(CXX) -c $< $(CXXFLAGS)
+
+%.o: docs/development/hosts/resolve/Docs/Resolve/OpenFX/Support/Library/%.cpp
+	$(CXX) -c $< $(CXXFLAGS)
+
+clean:
+	rm -f *.o *.ofx
+	rm -fr FadedBalancerOFXS.ofx.bundle
+
+install: FadedBalancerOFXS.ofx
+	sudo cp -fr FadedBalancerOFXS.ofx.bundle /Library/OFX/Plugins
+	sudo codesign --force --deep --sign - "/Library/OFX/Plugins/FadedBalancerOFXS.ofx.bundle"
+
+.PHONY: clean install

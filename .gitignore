@@ -12,3 +12,12 @@
 # the public tree. Public-facing docs should not link to `internal/` files.
 internal/
 .DS_Store
+
+# Build artifacts
+build/
+*.o
+*.out
+*.ofx.bundle/
+resolve_output.log
+.vscode/
+TestMinimal.ofx.bundle/
