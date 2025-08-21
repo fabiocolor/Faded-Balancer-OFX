@@ -56,6 +56,17 @@ cd build && make
 ### Version
 
 **Current: v1.4.0** (earlier versions in `previous_versions/`)
+**Next: v1.5.0** - Enhanced Preset System (in development)
+
+#### What's Coming in v1.5.0 - Enhanced Preset System
+- **Dynamic UI Updates**: Presets now modify actual slider values (solves main DCTL limitation)
+- **Custom Preset Creation**: Users can save modified presets with custom names
+- **Preset State Tracking**: System detects modifications and switches to "Custom" automatically
+- **Local Storage**: User presets saved persistently with import/export functionality
+- **Parameter Visibility**: Users see exactly what parameters each preset uses
+- **Preset Management**: Full controls for saving, loading, renaming, and deleting custom presets
+
+This addresses the main limitation you had with the DCTL version - presets can now modify sliders and users can create custom variations!
 
 #### What's New in v1.4.0
 - Added non-destructive preset system (10 starter corrective presets; toggling back to None restores baseline UI state).
@@ -100,10 +111,14 @@ The plugin implements the exact 7-stage pipeline from the v1.4.0 DCTL reference:
 
 **Identity Test:** Default parameters produce bit-exact input = output (floating point tolerance)
 
-### Complete Parameter Set (59 Total)
+### Complete Parameter Set (59 Total → 65 in v1.5.0)
 
 #### **Presets & Global Controls**
-- 🎯 **Preset Selector** - 11 options: None + 10 Eastman film stock corrections
+- 🎯 **Preset Selector** - 11 options: None + 10 film stock corrections (v1.5.0: + custom presets + "Custom" state)
+- 💾 **Save Preset** - *(v1.5.0)* Save current settings as custom preset
+- 📝 **Preset Name** - *(v1.5.0)* Name field for new custom presets
+- 🗑️ **Delete Preset** - *(v1.5.0)* Remove selected custom preset
+- 📂 **Import/Export** - *(v1.5.0)* Share presets between users
 - ✨ **Fade Correction** [0.0-1.0] - Restore contrast & color fade  
 - 🌐 **Global Offset** [-0.5-0.5] - Raise or lower whole image
 - 🌑 **Global Shadows** [-0.5-0.5] - Lift or deepen shadows
@@ -134,9 +149,9 @@ The plugin implements the exact 7-stage pipeline from the v1.4.0 DCTL reference:
 - 🎞️ **Output to Cineon Log** - View in film log space for inspection
 - 🧪 **Test Gain** [0.0-4.0] - Validation multiplier (development tool)
 
-### 10 Complete Film Stock Presets
+### 10 Complete Film Stock Presets (+ Custom Presets in v1.5.0)
 
-All presets are **non-destructive** - they modify internal processing without changing UI sliders:
+All presets are **non-destructive in v1.4.0** but will become **dynamic UI-modifying presets in v1.5.0**:
 
 1. **Red Compress Mid** - Most commonly used preset for standard fading
 2. **Balanced Aggregate** - General starting point for moderate fading  
@@ -148,6 +163,12 @@ All presets are **non-destructive** - they modify internal processing without ch
 8. **Strong Red Compress** - Strong compression with highlight lift  
 9. **Neg Offset Blue Cut** - Negative offset with blue shadow reduction
 10. **Highlight Lift Blue Shadow** - Safer highlights with blue tweaks
+
+**v1.5.0 Enhancement**: All factory presets will modify UI sliders directly, allowing users to:
+- See exactly what parameter values each preset uses
+- Modify presets and save custom variations  
+- Build personal libraries of restoration presets
+- Share presets with other users via import/export
 
 ---
 
@@ -317,6 +338,12 @@ If you find this plugin useful and would like to support its ongoing development
 - **Stability:** No crashes, proper error handling, safe math functions
 - **Compatibility:** Universal macOS binary, cross-platform ready
 
+#### **Next Major Release: v1.5.0 Enhanced Preset System 🚀**
+- **Implementation Plan:** `docs/development/ENHANCED_PRESET_SYSTEM.md`
+- **Key Enhancement:** Presets modify UI sliders (solves main DCTL limitation)
+- **Target Features:** Custom preset creation, management, and sharing
+- **User Benefit:** Full transparency and customization of preset behavior
+
 #### **Documentation (Updated August 21, 2025)**
 - **Build Guide:** `docs/development/BUILDING_OFX.md` - Updated with working build process
 - **Implementation:** `docs/development/V1_4_0_IMPLEMENTATION_COMPLETE.md` - Full feature documentation  
@@ -343,6 +370,13 @@ tools/                          # ✅ Installation and validation scripts
 
 ### Version History
 
+#### **v1.5.0 (Planned) - Enhanced Preset System**
+- 🎛️ **Dynamic Presets:** Presets modify UI sliders directly (no more DCTL limitation!)
+- 💾 **Custom Preset Creation:** Save, load, and manage personal presets
+- 📂 **Preset Management:** Import/export presets for sharing
+- 🔍 **Parameter Visibility:** See exactly what values presets use
+- 🏷️ **Smart State Tracking:** Automatic "Custom" label for modified presets
+
 #### **v1.4.0 (August 21, 2025) - COMPLETE IMPLEMENTATION**
 - ✅ **Complete Algorithm:** All 7 processing stages implemented  
 - ✅ **Full Parameter Set:** 59 parameters with professional UI
@@ -367,11 +401,19 @@ tools/                          # ✅ Installation and validation scripts
 
 ---
 
-### Future Enhancements (Optional)
+### Future Enhancements
 
-The plugin is **complete and production ready**. Future enhancements are optional optimizations:
+#### **v1.5.0: Enhanced Preset System (High Priority)**
+**Addresses Main DCTL Limitation**: Presets can now modify UI sliders and users can create custom presets
+- **Dynamic UI Updates**: Presets modify actual slider values
+- **Custom Preset Creation**: Save modified presets with custom names  
+- **Preset Management**: Full import/export/delete functionality
+- **Parameter Visibility**: Complete transparency in preset behavior
+- **Local Storage**: Personal preset libraries that persist between sessions
 
+#### **v1.6.0+: Advanced Features (Optional)**
 - **GPU Acceleration:** CUDA/Metal/OpenCL kernels for improved performance
-- **Extended Presets:** Additional film stock corrections based on user feedback  
-- **HDR Support:** Optimizations for extended range workflows
-- **Advanced UI:** Parameter grouping and workflow presets
+- **Preset Categories:** Organize presets by film type, decade, material
+- **Preset Interpolation:** Blend between two presets smoothly
+- **Smart Suggestions:** AI-suggested presets based on footage analysis
+- **Cloud Sync:** Optional preset sharing across devices
