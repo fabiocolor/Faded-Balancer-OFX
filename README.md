@@ -25,6 +25,8 @@ A professional OFX plugin for balancing RGB channels and correcting faded film s
 - ✅ **Solution Applied** - Use host-provided Metal command queue and resources  
 - 🚀 **Status Confirmed** - Metal GPU acceleration working perfectly in DaVinci Resolve
 - 📋 **Reference Implementation** - Following official Academy Software Foundation patterns exactly
+- 🔧 **Deprecation Resolved** - `fastMathEnabled` → `mathMode` with runtime version detection
+- ✅ **Build Quality** - Zero warnings, clean compilation across all macOS versions
 
 ### ✅ **IMPLEMENTATIONS AVAILABLE:**
 - ✅ **CPU Implementation** (`FadedBalancerPro_CPU.cpp`) - Complete v1.4.0, all features, cross-platform

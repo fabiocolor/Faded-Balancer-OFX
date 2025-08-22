@@ -19,5 +19,6 @@ build/
 *.out
 *.ofx.bundle/
 resolve_output.log
-.vscode/
+.vscode/launch.json
+.vscode/tasks.json
 TestMinimal.ofx.bundle/
