@@ -3,6 +3,14 @@
 **Status: ✅ PRODUCTION READY - Complete v1.4.0 Implementation**  
 **Last Updated:** August 21, 2025
 
+## ⚠️ CRITICAL: Official Examples Compliance
+
+**Before modifying any OpenFX code, you MUST reference official Academy Software Foundation examples!**
+
+- **📚 Reference Location:** `docs/development/reference/openfx-main/`
+- **🔍 Compliance Guide:** `docs/development/OFFICIAL_EXAMPLES_COMPLIANCE.md`
+- **✅ Verification:** Ensure all changes follow official patterns
+
 ## Quick Start (Working Build Process)
 
 ```bash
@@ -46,6 +54,7 @@ brew install cmake  # if using Homebrew
 - **Framework:** OFX Support Library (C++ high-level wrappers)
 - **Algorithm:** Complete v1.4.0 DCTL implementation
 - **Features:** All 59 parameters, 10 presets, 7-stage processing pipeline
+- **Compliance:** Follows official Academy Software Foundation patterns exactly
 
 ### ✅ Build System  
 - **Tool:** CMake (replaces deprecated Makefiles)
