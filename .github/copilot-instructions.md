@@ -38,6 +38,14 @@ build/FadedBalancerPro.ofx.bundle/        # ✅ Production plugin output
 - **Key Fix:** `reinterpret_cast<id<MTLBuffer>>` for host buffers instead of custom textures
 - **Performance Impact:** GPU acceleration ready for full v1.4.0 implementation
 
+### 🔧 **DEPRECATION FIX - AUGUST 21, 2025**
+- **Issue:** Apple deprecated `fastMathEnabled` in macOS 15.0/iOS 18.0
+- **Solution:** Runtime version detection with `@available(macOS 15.0, iOS 18.0, *)`
+- **Modern API:** Uses `options.mathMode = MTLMathModeFast` for new systems
+- **Backward Compatibility:** Falls back to `fastMathEnabled` for older systems
+- **Build Status:** ✅ **Zero warnings** - completely clean compilation
+- **Code Quality:** Proper `#pragma clang diagnostic` suppression for legacy code
+
 ### ✅ **VERIFIED WORKING FOUNDATION**
 - **Implementation:** `FadedBalancerMinimal.cpp` with OFX Support Library
 - **Plugin Identity:** `com.fabiocolor.FadedBalancer` (unique, tested identifier)
@@ -186,6 +194,13 @@ Faded-Balancer-OPEN-FX/
 - **Math Safety:** Use `safe_pow()` and proper NaN protection
 - **Testing:** Verify identity test (default params = input == output)
 - **GPU Compliance:** Metal/CUDA/OpenCL implementations must match official GPUGain patterns
+
+### 🔧 **VS CODE INTELLISENSE CONSIDERATIONS**
+- **Metal Code IntelliSense:** Mixed Objective-C/C++ will show errors in VS Code (normal)
+- **Error Types:** `id is not a template`, `MTLDevice undefined` etc. (cosmetic only)
+- **Build Reality:** Clang compiler handles mixed languages perfectly
+- **Solution:** Configure `.vscode/settings.json` with proper Metal framework paths
+- **Key Point:** IntelliSense errors ≠ compilation errors for Metal GPU code
 
 ## CURRENT DOCUMENTATION (Updated August 21, 2025)
 
