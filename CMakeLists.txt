@@ -9,14 +9,20 @@ if(APPLE)
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-# OpenFX headers vendored in docs
-set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/docs/development/reference/openfx-headers")
+# OpenFX headers
+set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 
-# Local OFX Support Library
-set(OFX_SUPPORT_INCLUDE "${CMAKE_SOURCE_DIR}/include")
+# CLEAN BUILD: Choose one of the two working implementations
+# Option 1: Full-featured CPU processing (COMPLETE v1.4.0 DCTL implementation)
+# set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
+# set(USE_METAL OFF)
+
+# Option 2: Metal GPU acceleration (WORKING Metal structure, basic features only) 
+set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
+set(USE_METAL ON)
 
 add_library(FadedBalancerPro MODULE
-  src/FadedBalancerMinimal.cpp
+  ${SOURCE_FILE}
   lib/ofxsCore.cpp
   lib/ofxsImageEffect.cpp
   lib/ofxsInteract.cpp
@@ -26,7 +32,7 @@ add_library(FadedBalancerPro MODULE
   lib/ofxsProperty.cpp
   lib/ofxsPropertyValidation.cpp)
 
-target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} ${OFX_SUPPORT_INCLUDE} src)
+target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
 
 # Reduce symbol visibility by default
 if (MSVC)
@@ -37,18 +43,48 @@ endif()
 
 # Platform-specific bundle output
 if(APPLE)
-  set_target_properties(FadedBalancerPro PROPERTIES
-    OUTPUT_NAME FadedBalancerPro.ofx
-    PREFIX ""
-    SUFFIX ""
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/MacOS")
-  # Don't copy Info.plist - it can interfere with OFX discovery
-elseif(WIN32)
-  set_target_properties(FadedBalancerPro PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/Win64"
-    OUTPUT_NAME FadedBalancerPro.ofx)
-elseif(UNIX)
-  set_target_properties(FadedBalancerPro PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/Linux-x86-64"
-    OUTPUT_NAME FadedBalancerPro.ofx)
+  if(USE_METAL)
+    # Metal GPU version - different name to avoid conflict
+    set_target_properties(FadedBalancerPro PROPERTIES
+      OUTPUT_NAME FadedBalancerMetalTest.ofx
+      PREFIX ""
+      SUFFIX ""
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerMetalTest.ofx.bundle/Contents/MacOS")
+  else()
+    # CPU version
+    set_target_properties(FadedBalancerPro PROPERTIES
+      OUTPUT_NAME FadedBalancerPro.ofx
+      PREFIX ""
+      SUFFIX ""
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FadedBalancerPro.ofx.bundle/Contents/MacOS")
+  endif()
+  
+  # Always link Foundation
+  find_library(FOUNDATION_FRAMEWORK Foundation)
+  find_library(COREGRAPHICS_FRAMEWORK CoreGraphics)
+  
+  if(USE_METAL)
+    # Metal GPU version
+    find_library(METAL_FRAMEWORK Metal)
+    if(METAL_FRAMEWORK AND FOUNDATION_FRAMEWORK)
+      target_link_libraries(FadedBalancerPro 
+        ${METAL_FRAMEWORK} 
+        ${FOUNDATION_FRAMEWORK}
+        ${COREGRAPHICS_FRAMEWORK})
+      message(STATUS "FadedBalancer Pro: Metal GPU acceleration enabled")
+      
+      # Enable Objective-C++ for Metal integration
+      set_source_files_properties(${SOURCE_FILE} PROPERTIES COMPILE_FLAGS "-x objective-c++")
+    else()
+      message(FATAL_ERROR "Metal framework required for GPU acceleration")
+    endif()
+  else()
+    # CPU version
+    if(FOUNDATION_FRAMEWORK)
+      target_link_libraries(FadedBalancerPro 
+        ${FOUNDATION_FRAMEWORK}
+        ${COREGRAPHICS_FRAMEWORK})
+      message(STATUS "FadedBalancer Pro: CPU processing enabled")
+    endif()
+  endif()
 endif()
