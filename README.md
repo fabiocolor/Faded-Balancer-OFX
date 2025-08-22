@@ -11,6 +11,7 @@
   <a href="docs/user/BACKGROUND_FILM_FADING.md">Background & Science</a> •
   <a href="docs/user/presets_companion.md">Presets Companion</a> •
   <a href="docs/user/FAQ.md">FAQ</a> •
+  <a href="docs/development/ROADMAP.md">Development Roadmap</a> •
   <a href="docs/development/METAL_GPU_ACCELERATION.md">Metal GPU Documentation</a>
 </p>
 
