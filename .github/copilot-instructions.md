@@ -8,12 +8,20 @@ Purpose: Maintain and extend the complete C++ OFX plugin with Metal GPU accelera
 ## 🎉 IMPLEMENTATION COMPLETE + 🚀## FILE STRUCTURE (CLEAN - AUGUST 2025)
 ```
 src/FadedBalancerPro_CPU.cpp              # ✅ COMPLETE CPU implementation (v1.4.0 ALL FEATURES)
-src/FadedBalancerPro_Metal_Test.cpp       # 🔄 Metal GPU test (working structure, basic features)
+src/FadedBalancerPro_Metal_Test.cpp       # � Metal GPU test (working structure, basic features)
 src/FadedBalancerMetal.metal              # ✅ Metal compute shaders
 dctl_reference/FadedBalancerOFXv1.4.0.dctl  # ✅ STABLE algorithm reference
 CMakeLists.txt                            # ✅ WORKING build configuration
+docs/development/ROADMAP.md               # 🗺️ Master development plan (v1.5.0 + v2.0.0)
+docs/development/METAL_GPU_ACCELERATION.md # 📚 Definitive Metal GPU guide
 build/FadedBalancerPro.ofx.bundle/        # ✅ Production plugin output
 ```
+
+### 📝 **NOTE ON FILE NAMING**
+- `FadedBalancerPro_CPU.cpp` - This is the MAIN production file (despite the name, it's comprehensive)
+- `FadedBalancerPro_Metal_Test.cpp` - GPU acceleration version (working but limited features)
+- No `FadedBalancerMinimal.cpp` exists (outdated references in some docs)
+- CMakeLists.txt controls which version gets built via SOURCE_FILE setting
 
 ### ✅ **CURRENT STATE - TWO WORKING VERSIONS**
 - **CPU Version:** `src/FadedBalancerPro_CPU.cpp` (COMPLETE v1.4.0 DCTL implementation)
@@ -47,7 +55,7 @@ build/FadedBalancerPro.ofx.bundle/        # ✅ Production plugin output
 - **Code Quality:** Proper `#pragma clang diagnostic` suppression for legacy code
 
 ### ✅ **VERIFIED WORKING FOUNDATION**
-- **Implementation:** `FadedBalancerMinimal.cpp` with OFX Support Library
+- **Implementation:** `FadedBalancerPro_CPU.cpp` with OFX Support Library
 - **Plugin Identity:** `com.fabiocolor.FadedBalancer` (unique, tested identifier)
 - **UI Integration:** Appears in DaVinci Resolve Color > Effects under "FabioColor"
 - **Binary Naming:** `FadedBalancerPro.ofx` (`.ofx` extension CRITICAL for UI visibility)
@@ -126,7 +134,7 @@ build/FadedBalancerPro.ofx.bundle/        # ✅ Production plugin output
 - **Metal Patterns:** Official Academy patterns from GPUGain reference
 
 ### **Code Architecture**  
-- **Source:** Single file `src/FadedBalancerMinimal.cpp` (46,000 lines)
+- **Source:** Single file `src/FadedBalancerPro_CPU.cpp` (complete v1.4.0)
 - **Framework:** OFX Support Library C++ high-level wrappers  
 - **Safety:** GPU-safe math functions, proper range clamping [0,4]
 - **Identity:** Default parameters produce bit-exact input = output
@@ -135,7 +143,7 @@ build/FadedBalancerPro.ofx.bundle/        # ✅ Production plugin output
 
 ```
 Faded-Balancer-OPEN-FX/
-├── src/FadedBalancerMinimal.cpp    # ✅ Complete v1.4.0 implementation  
+├── src/FadedBalancerPro_CPU.cpp    # ✅ Complete v1.4.0 implementation  
 ├── CMakeLists.txt                  # ✅ Universal build system
 ├── include/                        # ✅ OFX headers (local copy)
 ├── lib/                           # ✅ OFX Support Library  
@@ -173,7 +181,7 @@ Faded-Balancer-OPEN-FX/
 
 ### ✅ **PROVEN WORKING PATTERNS**
 - **Use OFX Support Library:** C++ high-level wrappers (reliable) - matches official examples
-- **Single Source Implementation:** All code in `FadedBalancerMinimal.cpp`
+- **Single Source Implementation:** All code in `FadedBalancerPro_CPU.cpp`
 - **CMake Build System:** Universal binary with proper configuration
 - **Emoji Parameter Labels:** Match v1.4.0 DCTL for UI consistency
 - **Dual Installation:** Both system and user directories for compatibility
@@ -287,6 +295,44 @@ The FadedBalancer OFX plugin implementation is **COMPLETE and PRODUCTION READY**
 **Plugin Location in DaVinci Resolve:** Color → Effects → FabioColor → FadedBalancer Pro
 
 **Current Status:** ✅ Production ready for professional film restoration workflows
+
+---
+
+## 🤖 **QUICK CONTEXT FOR AI AGENTS**
+
+### **What This Project Is**
+Professional OFX plugin for film restoration and color correction, specifically designed for fixing faded chromogenic color film scans. Used by colorists in DaVinci Resolve and other professional post-production software.
+
+### **Current State (August 21, 2025)**
+- **v1.4.0**: ✅ COMPLETE - Production ready with 59 parameters and 10 film stock presets
+- **CPU Version**: `src/FadedBalancerPro_CPU.cpp` - Full implementation, real-time processing
+- **Metal GPU**: `src/FadedBalancerPro_Metal_Test.cpp` - Working acceleration, needs feature completion
+- **Build System**: Universal macOS binary, zero warnings, professional quality
+
+### **Key Technical Details**
+- **Algorithm**: Based on `dctl_reference/FadedBalancerOFXv1.4.0.dctl` (authoritative reference)
+- **Framework**: OFX Support Library (C++) for cross-platform compatibility
+- **GPU**: Metal acceleration using official Academy Software Foundation patterns
+- **Architecture**: 7-stage processing pipeline with mathematical precision
+
+### **Future Development Path**
+- **v1.5.0**: Enhanced preset system with UI updates and custom preset creation
+- **v2.0.0**: AI-powered color restoration with comprehensive documentation ready
+- **Focus**: Maintain algorithmic precision while adding intelligent automation
+
+### **Development Guidelines**
+1. **Always reference**: `docs/development/reference/openfx-main/` (Academy examples) before OpenFX changes
+2. **Algorithm changes**: Must match `dctl_reference/FadedBalancerOFXv1.4.0.dctl` exactly
+3. **GPU implementation**: Follow official GPUGain patterns for Metal/CUDA/OpenCL
+4. **Documentation**: Check `docs/development/ROADMAP.md` for comprehensive planning
+
+### **Common Tasks**
+- **Build**: `cd build && make` (produces universal binary)
+- **Install**: `./tools/install_plugin.sh` (dual directory installation)
+- **Test**: Check DaVinci Resolve Color > Effects > FabioColor
+- **Switch versions**: Edit `CMakeLists.txt` SOURCE_FILE setting
+
+**🎯 Key Point**: This is a PRODUCTION-READY plugin used by professional colorists. Maintain quality and precision in all changes.
 
 ---
 *Last Updated: August 21, 2025 - Complete v1.4.0 Implementation*
@@ -428,22 +474,21 @@ build/FadedBalancerPro.ofx.bundle/ # ✅ Plugin output
 - **Build System:** `CMakeLists.txt` (configured for Universal macOS binary)
 
 ## Implementation Status (AUGUST 21, 2025)
-### ✅ COMPLETED & VERIFIED
-- Plugin compilation and deployment
-- DaVinci Resolve UI visibility and loading (**CONFIRMED WORKING**)
-- Basic OFX Support Library integration
-- Universal macOS binary with code signing
-- Unique plugin identifier system
-- **BREAKTHROUGH: Binary .ofx extension requirement identified and implemented**
-- **Core film restoration algorithm working (CPU-based)**
-- **Real-time processing in DaVinci Resolve confirmed**
+### ✅ COMPLETED & VERIFIED - PRODUCTION READY
+- **v1.4.0 CPU Implementation**: ✅ COMPLETE with all 59 parameters and 10 film stock presets
+- **Metal GPU Breakthrough**: ✅ ACHIEVED with working acceleration and deprecation fixes
+- **DaVinci Resolve Integration**: ✅ CONFIRMED WORKING - Real-time processing
+- **Build System**: ✅ Universal macOS binary, zero warnings, clean compilation
+- **Plugin Discovery**: ✅ Appears in DaVinci Resolve Color > Effects > FabioColor
+- **Documentation**: ✅ Comprehensive with development roadmap through v2.0.0
 
-### 🔄 IN PROGRESS  
-- Complete v1.4.0 DCTL algorithm implementation (core features working)
-- Full parameter set from v1.4.0 reference (basic set implemented)
-- Film restoration processing pipeline (foundation working)
+### � BREAKTHROUGH ACHIEVEMENTS (August 21, 2025)
+- **Metal GPU Acceleration**: Using official Academy Software Foundation patterns
+- **Deprecation Proofing**: Runtime API detection for macOS 15.0+ compatibility
+- **Professional Quality**: Real-time 4K processing capability confirmed
+- **Code Quality**: Zero compilation warnings across all supported platforms
 
-### 📋 PENDING
-- GPU kernel implementations (CUDA/Metal/OpenCL) for performance
-- Comprehensive preset system (10 Eastman film stocks) - basic presets working
-- Performance optimization for real-time grading
+### 📋 CURRENT DEVELOPMENT FOCUS
+- **Immediate**: Complete Metal GPU v1.4.0 feature implementation
+- **v1.5.0**: Enhanced preset system with UI updates and custom presets
+- **v2.0.0**: AI-powered color restoration with comprehensive documentation ready
