@@ -211,9 +211,11 @@ Faded-Balancer-OPEN-FX/
 - `docs/user/FAQ.md` - User troubleshooting
 
 ### **Development Documentation**  
+- `docs/development/ROADMAP.md` - v1.5.0 & v2.0.0 development roadmap & vision
 - `docs/development/BUILDING_OFX_v1.4.0.md` - Complete build guide
 - `docs/development/V1_4_0_IMPLEMENTATION_COMPLETE.md` - Full feature documentation
-- `docs/development/INDEX.md` - Architecture overview
+- `docs/development/INDEX.md` - Architecture overview & navigation guide
+- `docs/development/METAL_GPU_ACCELERATION.md` - Definitive Metal GPU guide
 - `.github/copilot-instructions.md` - This file (updated)
 
 ## WORKFLOW FOR MAINTENANCE
