@@ -1,0 +1,12 @@
+# System files
+.DS_Store
+
+# Build artifacts
+/build/
+/build_macOS/
+
+# Editor/IDE
+.vscode/
+
+# Nested legacy repo (kept locally, not tracked)
+Faded-Balancer-OPEN-FX/

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>CFBundleExecutable</key>
+    <string>FadedBalancerPro.ofx</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.fabiocolor.FadedBalancer</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>FadedBalancer Pro</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.4.0</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleVersion</key>
+    <string>1.4.0</string>
+    <key>CFBundleDescription</key>
+    <string>Professional film restoration for chromogenic dye fading correction (macOS optimized)</string>
+    
+    <!-- macOS specific settings -->
+    <key>LSMinimumSystemVersion</key>
+    <string>10.14</string>
+    <key>LSArchitecturePriority</key>
+    <array>
+        <string>arm64</string>
+        <string>x86_64</string>
+    </array>
+    
+    <!-- GPU capabilities -->
+    <key>MetalSupport</key>
+    <true/>
+    <key>OpenCLSupport</key>
+    <true/>
+    <key>CUDASupport</key>
+    <false/>
+    
+    <!-- Apple Silicon optimizations -->
+    <key>AppleSiliconOptimized</key>
+    <true/>
+    <key>IntelMacSupported</key>
+    <true/>
+    
+    <!-- OFX specific -->
+    <key>OFXPlugin</key>
+    <true/>
+    <key>OFXContext</key>
+    <string>General</string>
+</dict>
+</plist>
