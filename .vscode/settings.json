@@ -1,0 +1,23 @@
+{
+    "C_Cpp.errorSquiggles": "enabled",
+    "C_Cpp.intelliSenseEngine": "default", 
+    "C_Cpp.loggingLevel": "Warning",
+    "C_Cpp.default.compilerPath": "/usr/bin/clang++",
+    "C_Cpp.default.cStandard": "c17",
+    "C_Cpp.default.cppStandard": "c++17",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/include",
+        "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Metal.framework/Headers"
+    ],
+    "files.associations": {
+        "cstring": "cpp",
+        "algorithm": "cpp",
+        "cmath": "cpp",
+        "future": "cpp",
+        "mutex": "cpp",
+        "__locale": "cpp",
+        "locale": "cpp",
+        "unordered_map": "cpp",
+        "*.mm": "objective-cpp"
+    }
+}
