@@ -36,11 +36,15 @@ A professional OFX plugin for balancing RGB channels and correcting faded film s
 ## Quick Start (CPU Default)
 
 ```bash
-# Configure and build
-mkdir -p build && cd build && cmake .. && make -j8
+# Professional Build & Test Workflow (RECOMMENDED)
+./build_and_test.sh
 
-# Install to DaVinci Resolve (user + system locations)
-../tools/install_plugin.sh
+# OR Manual Build Process
+mkdir -p build && cd build && cmake .. && make -j8
+cp -R *.ofx.bundle ~/Library/OFX/Plugins/
+
+# ALWAYS test after building
+python3 tests/automation/master_test_runner.py --basic-only
 ```
 
 ### 🍎 Apple Silicon Users (M1–M4)
@@ -57,10 +61,15 @@ Color → Effects → FabioColor → FadedBalancer Pro
 
 To try the Metal test build (minimal features):
 
-```
+```bash
+# Automated GPU build and testing
+./build_and_test.sh --gpu --test=quick
+
+# OR Manual GPU build
 # Edit CMakeLists.txt and switch to USE_METAL ON (see SWITCHING_VERSIONS.md)
 mkdir -p build && cd build && rm -rf * && cmake .. && make -j8
-../tools/install_plugin.sh
+cp -R *.ofx.bundle ~/Library/OFX/Plugins/
+python3 ../tests/automation/master_test_runner.py --basic-only
 ```
 
 ---
@@ -228,15 +237,19 @@ Faded Balancer PRO is designed for archivists, restoration specialists, and anyo
 
 ### Installation & Usage
 
-#### **Automatic Installation (Recommended)**
+#### **Professional Installation (Recommended)**
 ```bash
 # Clone repository
 git clone https://github.com/fabiocolor/Faded-Balancer-OPEN-FX.git
 cd Faded-Balancer-OPEN-FX
 
-# Build and install  
-cd build && make
-cd .. && ./tools/install_plugin.sh
+# Professional build with integrated testing
+./build_and_test.sh
+
+# OR build specific version with testing
+./build_and_test.sh --cpu --test=comprehensive    # CPU with full testing
+./build_and_test.sh --gpu --test=basic           # GPU with basic testing
+./build_and_test.sh --both                       # Both versions (default)
 ```
 
 The plugin automatically appears in **DaVinci Resolve → Color → Effects → FabioColor → FadedBalancer Pro**
