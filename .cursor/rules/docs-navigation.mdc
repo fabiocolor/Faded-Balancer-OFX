@@ -1,0 +1,20 @@
+---
+description: Key documentation entry points for development and reference
+---
+# Documentation Navigation
+
+- Developer hub: [docs/development/AI_DOCUMENTATION_INDEX.md](mdc:docs/development/AI_DOCUMENTATION_INDEX.md)
+- Build guides:
+  - [docs/development/BUILDING_OFX.md](mdc:docs/development/BUILDING_OFX.md)
+  - [docs/development/BUILDING_OFX_v1.4.0.md](mdc:docs/development/BUILDING_OFX_v1.4.0.md)
+- Metal GPU:
+  - [docs/development/METAL_GPU_ACCELERATION.md](mdc:docs/development/METAL_GPU_ACCELERATION.md)
+  - [docs/development/METAL_GPU_CRASH_FIX.md](mdc:docs/development/METAL_GPU_CRASH_FIX.md)
+- Plugin design/spec: [docs/development/PLUGIN_SPEC.md](mdc:docs/development/PLUGIN_SPEC.md)
+- OpenFX reference:
+  - Headers: [docs/development/reference/openfx-headers](mdc:docs/development/reference/openfx-headers)
+  - Examples: [docs/development/reference/openfx-examples](mdc:docs/development/reference/openfx-examples)
+  - Full source: [docs/development/reference/openfx-main](mdc:docs/development/reference/openfx-main)
+- User docs:
+  - [docs/user/FAQ.md](mdc:docs/user/FAQ.md)
+  - [docs/user/presets_companion.md](mdc:docs/user/presets_companion.md)
