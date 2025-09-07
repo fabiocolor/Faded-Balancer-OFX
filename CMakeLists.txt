@@ -14,12 +14,12 @@ set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 
 # CLEAN BUILD: Choose one of the two working implementations
 # Default: Full-featured CPU processing (COMPLETE v1.4.0 DCTL implementation)
-set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
-set(USE_METAL OFF)
+# set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
+# set(USE_METAL OFF)
 
 # Option: Metal GPU acceleration (WORKING Metal structure, basic features only)
-# set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
-# set(USE_METAL ON)
+set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
+set(USE_METAL ON)
 
 add_library(FadedBalancerPro MODULE
   ${SOURCE_FILE}

@@ -1,0 +1,18 @@
+---
+description: macOS build and install workflow for FadedBalancer OFX
+---
+# Build & Install (macOS)
+
+- Build system
+  - Configure via [CMakeLists.txt](mdc:CMakeLists.txt)
+  - Primary output: OFX bundle under `[build/FadedBalancerMetalTest.ofx.bundle](mdc:build/FadedBalancerMetalTest.ofx.bundle)`
+
+- Common scripts
+  - Build: [tools/build_macOS.sh](mdc:tools/build_macOS.sh)
+  - Install to host (macOS): [tools/install_plugin_macOS.sh](mdc:tools/install_plugin_macOS.sh)
+  - Clean: [tools/cleanup_project.sh](mdc:tools/cleanup_project.sh)
+
+- Notes
+  - Ensure Xcode Command Line Tools are installed.
+  - Metal shaders live in [src/FadedBalancerMetal.metal](mdc:src/FadedBalancerMetal.metal) and may be copied into the bundle’s `Resources`.
+  - Info plists are in [resources/](mdc:resources) and used for bundle metadata.

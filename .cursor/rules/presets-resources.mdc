@@ -1,0 +1,15 @@
+---
+description: Presets, assets, and validation utilities
+---
+# Presets & Resources
+
+- Presets JSON: [docs/resources/presets/presets.json](mdc:docs/resources/presets/presets.json)
+- Validation script: [tools/validate_presets.py](mdc:tools/validate_presets.py)
+- Before/After assets:
+  - Before: [docs/resources/assets/before](mdc:docs/resources/assets/before)
+  - After: [docs/resources/assets/after](mdc:docs/resources/assets/after)
+
+Guidelines
+
+- Keep preset schema backward compatible when possible; update companion user docs accordingly.
+- Validate changes with the script before committing to avoid runtime errors in hosts.

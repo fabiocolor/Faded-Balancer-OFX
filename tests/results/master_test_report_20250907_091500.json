@@ -1,0 +1,60 @@
+{
+  "test_session": {
+    "timestamp": "2025-09-07T09:15:00.509839",
+    "duration_seconds": 0.324161,
+    "platform": "macOS",
+    "project": "FadedBalancer Pro"
+  },
+  "summary": {
+    "total_tests": 2,
+    "successful_tests": 2,
+    "success_rate": 1.0,
+    "critical_tests_passed": true,
+    "phases": {
+      "Basic Validation": {
+        "successful": 2,
+        "total": 2,
+        "success_rate": 1.0
+      },
+      "Host Rendering": {
+        "successful": 0,
+        "total": 2,
+        "success_rate": 0.0
+      },
+      "Advanced Testing": {
+        "successful": 0,
+        "total": 3,
+        "success_rate": 0.0
+      }
+    }
+  },
+  "detailed_results": {
+    "quick_validation": {
+      "success": true,
+      "return_code": 0,
+      "duration": 0.04935503005981445,
+      "stdout": "==================================================\nFadedBalancer Pro - Quick Test Suite\n==================================================\n\ud83d\udd0d Checking Plugin Installation...\n----------------------------------------\n\u2713 CPU Version: FOUND\n  Binary: FadedBalancerPro.ofx (1,707,784 bytes)\n  Architecture: Universal (arm64 + x86_64)\n\u2713 GPU Version: FOUND\n  Binary: FadedBalancerMetalTest.ofx (1,755,736 bytes)\n  Architecture: Universal (arm64 + x86_64)\n\\n\ud83c\udfac Checking Host Applications...\n----------------------------------------\n\u2713 DaVinci Resolve: FOUND at /Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve\n\u2713 Natron: FOUND at /Applications/Natron.app/Contents/MacOS/Natron\n\\n\ud83d\udcca Test Summary\n----------------------------------------\nPlugins installed: 2/2\nHosts available: 2/2\n\\n\ud83d\udcc4 Results saved to: /Users/fabiobedoya/Library/CloudStorage/OneDrive-Personal/FadedBalancerOFX/tests/results/quick_test_20250907_091500.json\n\\n\ud83c\udf89 Ready for manual testing in host applications!\n\\nNext steps:\n  \u2022 Launch DaVinci Resolve\n  \u2022 Look for plugins in Effects \u2192 FabioColor\n  \u2022 Test basic functionality\n  \u2022 Launch Natron\n  \u2022 Look for plugins in Effects \u2192 FabioColor\n  \u2022 Test basic functionality\n",
+      "stderr": "",
+      "script": "quick_test.py"
+    },
+    "binary_validation": {
+      "success": true,
+      "return_code": 0,
+      "duration": 0.2745189666748047,
+      "stdout": "\\nValidating plugins in: /Users/fabiobedoya/Library/OFX/Plugins\nValidating FadedBalancerPro.ofx.bundle...\nValidating FadedBalancerMetalTest.ofx.bundle...\n\u2717 FadedBalancerPro.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\u2717 FadedBalancerMetalTest.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\\nValidating plugins in: /Library/OFX/Plugins\nValidating FilmConvertNitrate.ofx.bundle...\nValidating DVO.ofx.bundle...\nValidating TemporalBlurPlugin.ofx.bundle...\nValidating NeatVideo5RS.ofx.bundle...\nValidating GainPlugin.ofx.bundle...\n\u2717 FilmConvertNitrate.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\u2717 DVO.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\u2717 TemporalBlurPlugin.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\u2717 NeatVideo5RS.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n\u2717 GainPlugin.ofx.bundle\n  Architectures: universal, arm64, x86_64\n  OFX Symbols: 0/3\n",
+      "stderr": "",
+      "script": "binary_validator.py"
+    }
+  },
+  "recommendations": [
+    "Test plugin manually in Nuke or verify Nuke installation",
+    "Test plugin manually in Natron - good for debugging",
+    "Run rendering tests first to generate comparison data",
+    "Enable macOS accessibility permissions for UI automation",
+    "Run manual tests in DaVinci Resolve (most important target)",
+    "Compare CPU vs GPU performance and output quality",
+    "Test all 59 parameters and 10 presets functionality",
+    "Verify universal binary compatibility on both Intel and Apple Silicon"
+  ],
+  "ci_status": "PASS"
+}

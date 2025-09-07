@@ -154,25 +154,56 @@ float linearToCineon(float linear);
 
 ## Testing & Validation
 
-### Identity Test
+### Professional Testing Framework (REQUIRED after every build)
+```bash
+# ALWAYS run after building - Quick validation (30 seconds)
+python3 tests/automation/master_test_runner.py --basic-only
+
+# Before releases - Full comprehensive testing (5-10 minutes)  
+python3 tests/automation/master_test_runner.py
+
+# Development workflow - Fast validation
+python3 tests/automation/quick_test.py
+```
+
+### Automated Testing Phases
+1. **Basic Validation** (Always Required)
+   - Plugin installation verification (CPU + GPU versions)
+   - Host application detection (Resolve, Natron, Nuke)
+   - Binary architecture validation (Universal: arm64 + x86_64)
+   - OFX symbols presence verification
+
+2. **Host Rendering Tests** (Professional Grade)
+   - Nuke headless automation with parameter testing
+   - Natron headless automation with rendering validation
+   - Actual plugin processing verification with test footage
+
+3. **Advanced Testing** (Production Quality)
+   - CPU vs GPU render output comparison
+   - DaVinci Resolve Fusion composition testing
+   - UI automation for plugin interfaces
+   - Performance benchmarking between versions
+
+### Legacy Testing Methods
 ```cpp
-// Default parameters must produce input == output
+// Identity Test - Basic algorithm validation
 if (all_parameters_at_default) {
     output = input; // Identity transformation required
 }
 ```
 
-### Host Integration Verification
-1. Plugin loads without errors
-2. All parameters appear in UI correctly
-3. Parameter changes update preview
-4. No crashes during processing
+### Manual Host Verification (if automated tests pass)
+1. Plugin loads without errors in DaVinci Resolve
+2. All 59 parameters appear in UI correctly
+3. Parameter changes update preview in real-time
+4. No crashes during processing with various footage types
+5. Preset dropdown shows all 10 film stock modes
 
-### Film Restoration Validation
-1. Preset modes apply correct film stock corrections
-2. Fade correction restores contrast and saturation
+### Film Restoration Quality Validation
+1. Preset modes apply correct Eastman film stock corrections
+2. Fade correction restores contrast and saturation properly
 3. Per-channel adjustments maintain color relationships
-4. Luminance preservation maintains brightness
+4. Luminance preservation maintains brightness consistency
 
 ## Troubleshooting (UPDATED WITH FINDINGS)
 

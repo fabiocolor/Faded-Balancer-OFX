@@ -1,0 +1,29 @@
+{
+  "timestamp": "2025-09-07T09:15:09.283671",
+  "plugins": {
+    "FadedBalancerPro.ofx.bundle": {
+      "exists": true,
+      "binary_size": 1707784,
+      "architecture": "universal"
+    },
+    "FadedBalancerMetalTest.ofx.bundle": {
+      "exists": true,
+      "binary_size": 1755736,
+      "architecture": "universal"
+    }
+  },
+  "hosts": {
+    "DaVinci Resolve": {
+      "available": true,
+      "path": "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve"
+    },
+    "Natron": {
+      "available": true,
+      "path": "/Applications/Natron.app/Contents/MacOS/Natron"
+    }
+  },
+  "summary": {
+    "plugins_installed": 2,
+    "hosts_available": 2
+  }
+}
