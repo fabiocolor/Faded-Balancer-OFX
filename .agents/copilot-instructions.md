@@ -1,47 +1,79 @@
-# FadedBalancer Pro - AI Agent Instructions
+# FadedBalancer Pro - AI Agent Instructions (v1.5.0 Development)
 
-Status: PRODUCTION READY v1.4.0 + Metal GPU
-Updated: August 21, 2025
+Status: 🎉 **METAL PRO v1.4.0 WORKING** → Preparing for v1.5.0
+Updated: September 7, 2025
+Branch: `001-fadedbalancer-ofx`
 
-Professional OFX plugin for film restoration. Used by colorists in DaVinci Resolve.
+## 🚀 MILESTONE ACHIEVED: Metal Pro v1.4.0 Production Ready!
 
-## Current State
-- v1.4.0 CPU: COMPLETE - All 59 parameters, 10 presets, real-time processing
-- Metal GPU: WORKING - Acceleration achieved, deprecation warnings fixed
-- Build: Universal macOS binary, zero warnings, production ready
-- DaVinci Resolve: Color → Effects → FabioColor → FadedBalancer Pro
+**FadedBalancerProMetal.ofx** is now fully working! With Metal GPU acceleration proven successful, the project advances to v1.5.0 development based on `specs/001-fadedbalancer-ofx/`.
 
-## Key Files
-```
-src/FadedBalancerPro_CPU.cpp              Main production version
-src/FadedBalancerPro_Metal_Test.cpp       GPU version (working structure)
-dctl_reference/FadedBalancerOFXv1.4.0.dctl Algorithm reference
-docs/development/ROADMAP.md               Future versions (v1.5.0, v2.0.0)
-```
+## v1.5.0 Specification Overview
 
-## Metal GPU Breakthrough (Aug 21, 2025)
-- Solution: Use host-provided Metal command queue (not custom device)
-- Pattern: Official Academy Software Foundation GPUGain example
-- Deprecation Fix: fastMathEnabled → mathMode with runtime detection
-- Status: Zero warnings, working in DaVinci Resolve
+The full specification, plan, and tasks are defined in `specs/001-fadedbalancer-ofx/`. All development must adhere to these documents.
 
-## Development Rules
-1. Algorithm Changes: Must match dctl_reference/FadedBalancerOFXv1.4.0.dctl exactly
-2. OpenFX Work: Always check docs/development/reference/openfx-main/ first
-3. GPU Implementation: Follow official GPUGain patterns only
-4. Quality: This is production software - maintain precision
+- **`spec.md`**: Defines the high-level user stories and functional requirements.
+- **`plan.md`**: Outlines the technical approach and project structure.
+- **`data-model.md`**: Details the parameter and preset data model.
+- **`tasks.md`**: Provides a detailed, ordered list of implementation tasks.
+- **`contracts/*.h`**: Defines the plugin's public properties and parameter names for v1.5.0.
 
-## Build & Install
+## Key Features for v1.5.0
+- **Full DCTL Parity**: CPU output must be 1:1 with `dctl_reference/FadedBalancerOFXv1.4.0.dctl`.
+- **Multi-Platform GPU Support**: Implement hardware acceleration for Metal, CUDA, and OpenCL.
+- **Preset System**: A robust system to save and load parameter states to/from JSON files.
+- **Test-Driven Development (TDD)**: A strict TDD workflow is required. Tests must be written first.
+- **AI Chroma Enhancement**: An optional, chroma-only AI feature.
+
+## Development Workflow & Rules
+
+1.  **Follow the Tasks**: Adhere strictly to the task list in `specs/001-fadedbalancer-ofx/tasks.md`.
+2.  **TDD is Mandatory**: Write failing tests in `tests/parity/` and `tests/unit/` before implementing features. The core parity test (`tests/parity/test_parity.cpp`) is the primary measure of success.
+3.  **Algorithm Compliance**: All color processing logic must exactly match the `dctl_reference/FadedBalancerOFXv1.4.0.dctl` reference.
+4.  **Code Structure**: Follow the new modular structure (`src/core/`, `src/gpu/`) as planned.
+5.  **OpenFX Standards**: Reference `docs/development/reference/openfx-main/` for any OpenFX API questions.
+
+## Build & Test Commands
+
+### Primary Build Process
+Use CMake and Make for all builds.
+
 ```bash
-cd build && make
-./tools/install_plugin.sh
+
+# Configure and build
+mkdir -p build && cd build && cmake .. && make -j8
+
+# Install the plugin
+# macOS: osascript -e 'do shell script "cp -R *.ofx.bundle /Library/OFX/Plugins/" with administrator privileges'
+# Windows: copy *.ofx.bundle "C:\Program Files\Common Files\OFX\Plugins\"
+# Linux: cp -R *.ofx.bundle /usr/OFX/Plugins/
 ```
 
-## Future Roadmap
-- v1.5.0: Enhanced preset system (UI updates, custom presets)
-- v2.0.0: AI-powered color restoration (comprehensive docs ready)
+### Testing Framework
+The new testing harness is central to this version.
 
-Key Point: Production-ready plugin used by professional colorists. Focus on maintaining quality while advancing capabilities.
+```bash
 
-Full docs: docs/development/INDEX.md
-Planning: docs/development/ROADMAP.md
+# Run all tests (unit + parity) from the build directory
+make test
+
+# For more detailed testing, use the scripts in tests/automation/
+python3 ../tests/automation/master_test_runner.py
+```
+
+## Key Files & Locations
+- **Specification**: `specs/001-fadedbalancer-ofx/`
+- **Source Code**: `src/` (to be refactored)
+- **Unit Tests**: `tests/unit/`
+- **Parity Tests**: `tests/parity/`
+- **Algorithm Reference**: `dctl_reference/FadedBalancerOFXv1.4.0.dctl`
+
+This update shifts the project focus from maintenance of v1.4.0 to the active development of v1.5.0. All agents should now use the new specs as the single source of truth.
+
+## CRITICAL: Permission Management
+- **NEVER use `sudo` directly** - it will fail without a terminal
+- **ALWAYS use `osascript`** for admin privileges on macOS:
+  ```bash
+  osascript -e 'do shell script "command here" with administrator privileges'
+  ```
+- This applies to ALL system operations: installing plugins, copying to /Library, etc.

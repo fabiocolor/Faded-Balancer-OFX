@@ -152,52 +152,33 @@ float linearToCineon(float linear);
 - 3 Channel replacement controls
 - 2 Output controls (removal mode, Cineon output)
 
-## Testing & Validation
+## Manual Testing
 
-### Professional Testing Framework (REQUIRED after every build)
-```bash
-# ALWAYS run after building - Quick validation (30 seconds)
-python3 tests/automation/master_test_runner.py --basic-only
+### DaVinci Resolve (recommended)
+1. Ensure bundles are installed to `~/Library/OFX/Plugins` or `/Library/OFX/Plugins`.
+2. Launch Resolve → Color page → Effects panel → FabioColor.
+3. Verify both plugins appear:
+   - CPU: "FadedBalancerPro"
+   - GPU: "FadedBalancer Test Metal Fixed"
+4. Add to a node, open UI, and adjust parameters to confirm interactivity.
+5. Optionally import example comps from `tests/assets/fusion_comps/` (CPU/GPU) in Fusion for quick graph setup.
 
-# Before releases - Full comprehensive testing (5-10 minutes)  
-python3 tests/automation/master_test_runner.py
+### Natron (optional)
+1. Launch Natron and create a Solid/Constant node.
+2. Add node by identifier:
+   - CPU: `com.fabiocolor.FadedBalancer`
+   - GPU: `com.fabiocolor.FadedBalancerTestMetalFixed`
+3. Connect to input, add a Write node, and render frame 1 to verify processing.
 
-# Development workflow - Fast validation
-python3 tests/automation/quick_test.py
-```
+### Nuke (optional)
+1. Install bundles to standard OFX paths.
+2. Launch Nuke and search for the plugin under the OFX category, then verify UI opens and parameters apply.
 
-### Automated Testing Phases
-1. **Basic Validation** (Always Required)
-   - Plugin installation verification (CPU + GPU versions)
-   - Host application detection (Resolve, Natron, Nuke)
-   - Binary architecture validation (Universal: arm64 + x86_64)
-   - OFX symbols presence verification
-
-2. **Host Rendering Tests** (Professional Grade)
-   - Nuke headless automation with parameter testing
-   - Natron headless automation with rendering validation
-   - Actual plugin processing verification with test footage
-
-3. **Advanced Testing** (Production Quality)
-   - CPU vs GPU render output comparison
-   - DaVinci Resolve Fusion composition testing
-   - UI automation for plugin interfaces
-   - Performance benchmarking between versions
-
-### Legacy Testing Methods
-```cpp
-// Identity Test - Basic algorithm validation
-if (all_parameters_at_default) {
-    output = input; // Identity transformation required
-}
-```
-
-### Manual Host Verification (if automated tests pass)
-1. Plugin loads without errors in DaVinci Resolve
-2. All 59 parameters appear in UI correctly
-3. Parameter changes update preview in real-time
-4. No crashes during processing with various footage types
-5. Preset dropdown shows all 10 film stock modes
+### Manual Host Verification Checklist
+1. Plugin loads without errors in the host.
+2. Parameters appear in the UI and update preview in real time.
+3. No crashes during processing across typical footage and bit depths.
+4. Preset selector displays expected options.
 
 ### Film Restoration Quality Validation
 1. Preset modes apply correct Eastman film stock corrections
@@ -237,5 +218,3 @@ if (all_parameters_at_default) {
 - **Working Implementation:** `src/FadedBalancerSimple.cpp`
 - **Algorithm Reference:** `dctl_reference/FadedBalancerOFXv1.4.0.dctl`
 - **OFX Support Library:** Local headers in `include/`
-- **Host Documentation:** `docs/development/hosts/resolve/README.md`
-
