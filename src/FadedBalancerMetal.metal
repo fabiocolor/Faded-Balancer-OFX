@@ -49,17 +49,25 @@ float3 applyLGGO(float3 rgb,
     return rgb;
 }
 
-// Fade correction algorithm
+// Fade correction algorithm - exact match from CPU implementation
 float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
     if (fadeCorrection <= 0.0f) return rgb;
     
-    // Gentle contrast curve for faded film
-    float contrastAmount = fadeCorrection * 0.3f;
-    rgb = (rgb - 0.5f) * (1.0f + contrastAmount) + 0.5f;
+    float luma = rgb.r * 0.2126f + rgb.g * 0.7152f + rgb.b * 0.0722f;
+    // Smooth contrast curve (ease-in/out)
+    float contrastedLuma = luma * luma * (3.0f - 2.0f * luma);
+    float finalLuma = luma + (contrastedLuma - luma) * fadeCorrection;
     
-    // Saturation restoration
-    float luma = dot(rgb, float3(0.299f, 0.587f, 0.114f));
-    rgb = mix(float3(luma), rgb, 1.0f + fadeCorrection * 0.2f);
+    // Saturation: scale chroma
+    float satScale = 1.0f + fadeCorrection;
+    float3 newRgb = float3(luma) + (rgb - float3(luma)) * satScale;
+    
+    // Preserve luminance 
+    float newLuma = newRgb.r * 0.2126f + newRgb.g * 0.7152f + newRgb.b * 0.0722f;
+    if (newLuma > 1e-9f) {
+        float lumaScale = finalLuma / newLuma;
+        rgb = newRgb * lumaScale;
+    }
     
     return rgb;
 }
@@ -121,9 +129,11 @@ float3 applyChannelRemoval(float3 rgb, int channelRemovalMode) {
     return rgb;
 }
 
-// Linear to Cineon Log conversion
+// Linear to Cineon Log conversion - exact match from CPU implementation
 float linearToCineon(float linear) {
-    return (log10(linear * 685.0f + 95.0f) - 1.685f) / 0.301f;
+    if (linear <= 0.0f) return 0.0f;
+    float mapped = (1023.0f * (0.30102999566f * log10(linear * 0.9f) + 0.66666666667f)) / 1023.0f;
+    return max(0.0f, min(mapped, 1.0f));
 }
 
 float3 linearToCineonRGB(float3 linear) {
@@ -132,14 +142,13 @@ float3 linearToCineonRGB(float3 linear) {
                   linearToCineon(linear.b));
 }
 
-// Apply film stock presets (from v1.4.0 DCTL)
+// Apply film stock presets (from v1.4.0 DCTL) - exact match from CPU implementation
 void applyPreset(int preset, thread FadedBalancerParams& params) {
     if (preset == 0) return; // None
     
     // Apply preset definitions from v1.4.0 DCTL - exact implementation
     switch (preset) {
         case 1: // Red Compress Mid
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.090f; params.globalShadows = 0.0f; 
             params.globalMidtones = 1.0f; params.globalHighlights = 0.920f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -148,11 +157,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 2: // Balanced Aggregate
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.035f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.0f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -161,11 +169,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 3: // Red Compress Hi Lift
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.043f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.112f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -174,11 +181,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 4: // Red Comp Blue Tweak
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.0f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.089f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -187,11 +193,9 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = -0.050f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 0; // BDW_NONE
             break;
             
         case 5: // Heavy Red Crush
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.074f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 0.887f;
             params.redOffset = -0.229f; params.redShadows = -0.500f;
@@ -200,11 +204,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 0.954f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 6: // Mild Corrective
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.097f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 0.842f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -213,11 +216,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.067f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 7: // Neutral Red Mid Tweak
-            params.fadeCorrection = 0.0f;
             params.globalOffset = -0.043f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.0f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -226,11 +228,9 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 0; // BDW_NONE
             break;
             
         case 8: // Strong Red Compress
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.120f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 0.864f;
             params.redOffset = 0.0f; params.redShadows = 0.004f;
@@ -239,11 +239,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = 0.0f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.0f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 9: // Neg Offset Blue Cut
-            params.fadeCorrection = 0.0f;
             params.globalOffset = -0.167f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.067f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -252,11 +251,10 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = -0.260f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.179f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
             
         case 10: // Highlight Lift Blue Shadow
-            params.fadeCorrection = 0.0f;
             params.globalOffset = 0.035f; params.globalShadows = 0.0f;
             params.globalMidtones = 1.0f; params.globalHighlights = 1.200f;
             params.redOffset = 0.0f; params.redShadows = 0.0f;
@@ -265,7 +263,7 @@ void applyPreset(int preset, thread FadedBalancerParams& params) {
             params.greenMidtones = 1.0f; params.greenHighlights = 1.0f;
             params.blueOffset = 0.0f; params.blueShadows = -0.080f;
             params.blueMidtones = 1.0f; params.blueHighlights = 1.060f;
-            params.blueDarkenWith = 2; // BDW_GREEN
+            params.blueDarkenWith = 1; // BDW_GREEN
             break;
     }
 }
@@ -288,8 +286,8 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
     FadedBalancerParams localParams = params;
     applyPreset(localParams.preset, localParams);
     
-    // Store original luminance for optional preservation
-    float originalLuma = dot(rgb, float3(0.299f, 0.587f, 0.114f));
+    // Store original luminance for optional preservation - use Rec.709 weights
+    float preChannelLuma = rgb.r * 0.2126f + rgb.g * 0.7152f + rgb.b * 0.0722f;
     
     // === v1.4.0 PROCESSING PIPELINE ===
     
@@ -311,19 +309,25 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
                    float3(localParams.redMidtones, localParams.greenMidtones, localParams.blueMidtones),
                    float3(localParams.redHighlights, localParams.greenHighlights, localParams.blueHighlights));
     
-    // 4. Luminance preservation (optional)
+    // 4. Luminance preservation (optional) - exact match from CPU
     if (localParams.preserveLuminance) {
-        float newLuma = dot(rgb, float3(0.299f, 0.587f, 0.114f));
-        if (newLuma > 1e-6f) {
-            rgb *= (originalLuma / newLuma);
+        float postChannelLuma = rgb.r * 0.2126f + rgb.g * 0.7152f + rgb.b * 0.0722f;
+        if (postChannelLuma > 1e-9f) {
+            float lumaScale = preChannelLuma / postChannelLuma;
+            rgb *= lumaScale;
         }
     }
     
-    // 5. Channel mixing
+    // 5. Channel mixing (using local preset modified blueDarkenWith)
+    int blueDarkenWith_l = params.blueDarkenWith; // Keep original for non-preset changes
+    if (localParams.preset >= 1 && localParams.preset <= 10) {
+        blueDarkenWith_l = localParams.blueDarkenWith; // Use preset-modified value
+    }
+    
     rgb = applyChannelMixing(rgb, 
-                           localParams.redDarkenWith, localParams.redLightenWith,
-                           localParams.greenDarkenWith, localParams.greenLightenWith,
-                           localParams.blueDarkenWith, localParams.blueLightenWith);
+                           params.redDarkenWith, params.redLightenWith,
+                           params.greenDarkenWith, params.greenLightenWith,
+                           blueDarkenWith_l, params.blueLightenWith);
     
     // 6. Channel replacement
     rgb = applyChannelReplacement(rgb, 
@@ -340,8 +344,8 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
     // 9. Apply gain
     rgb *= localParams.gain;
     
-    // Clamp to valid range
-    rgb = clamp(rgb, 0.0f, 1.0f);
+    // Clamp to valid range (match CPU implementation)
+    rgb = clamp(rgb, 0.0f, 4.0f);
     
     // Write output
     dstTexture.write(float4(rgb, srcPixel.a), gid);
