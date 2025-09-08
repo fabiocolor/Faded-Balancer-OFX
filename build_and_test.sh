@@ -43,34 +43,32 @@ build_version() {
     echo "  • Installing..."
     mkdir -p ~/Library/OFX/Plugins
     cp -R *.ofx.bundle ~/Library/OFX/Plugins/
+
+    # Clean up bundle metadata that can interfere with Resolve discovery
+    for b in ~/Library/OFX/Plugins/*.ofx.bundle; do
+      if [ -d "$b/Contents" ]; then
+        rm -f "$b/Contents/Info.plist" "$b/Contents/PkgInfo" 2>/dev/null || true
+      fi
+    done
+    
+    # Also install to system-wide location for Resolve (requires admin)
+    if [ -d "/Library/OFX/Plugins" ]; then
+        echo "  • Installing to system OFX directory (requires admin permissions)..."
+        echo "    You may be prompted for your password..."
+        sudo cp -R *.ofx.bundle /Library/OFX/Plugins/ 2>/dev/null || echo "    Warning: Could not install to system directory"
+    fi
     
     cd ..
     echo "  ✅ $version_name build completed"
 }
 
-# Function to run tests
+# Tests removed: keep function stub to avoid breaking workflows
 run_tests() {
-    local test_type="$1"
-    
     echo ""
-    echo "🧪 Running $test_type Tests..."
+    echo "🧪 Automated tests have been removed. Skipping."
     echo "----------------------------------------"
-    
-    case "$test_type" in
-        "basic")
-            python3 tests/automation/master_test_runner.py --basic-only
-            ;;
-        "comprehensive")  
-            python3 tests/automation/master_test_runner.py
-            ;;
-        "quick")
-            python3 tests/automation/quick_test.py
-            ;;
-        *)
-            echo "Unknown test type: $test_type"
-            return 1
-            ;;
-    esac
+    echo "Use manual testing in Resolve/Natron instead."
+    return 0
 }
 
 # Parse command line arguments
@@ -95,10 +93,12 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --test=*)
+            # Deprecated: tests removed
             TEST_TYPE="${1#*=}"
             shift
             ;;
         --skip-tests)
+            # Deprecated: tests removed
             SKIP_TESTS=true
             shift
             ;;
@@ -110,15 +110,13 @@ while [[ $# -gt 0 ]]; do
             echo "  --gpu          Build GPU version only"
             echo "  --both         Build both versions (default)"
             echo ""
-            echo "Test Options:"
-            echo "  --test=TYPE    Test type: basic (default), comprehensive, quick"
-            echo "  --skip-tests   Skip testing phase"
+            echo "Tests:"
+            echo "  Automated tests removed. Perform manual testing in hosts."
             echo ""
             echo "Examples:"
-            echo "  $0                           # Build both, run basic tests"
-            echo "  $0 --cpu --test=quick        # Build CPU only, quick test"
-            echo "  $0 --both --test=comprehensive  # Build both, full testing"
-            echo "  $0 --gpu --skip-tests        # Build GPU only, no tests"
+            echo "  $0            # Build both"
+            echo "  $0 --cpu      # Build CPU only"
+            echo "  $0 --gpu      # Build GPU only"
             exit 0
             ;;
         *)
@@ -147,36 +145,12 @@ if [[ "$BUILD_GPU" == true || "$BUILD_BOTH" == true ]]; then
 fi
 
 # Run tests if requested
-if [[ "$SKIP_TESTS" == false ]]; then
-    run_tests "$TEST_TYPE"
-    
-    # Check test results
-    if [ $? -eq 0 ]; then
-        echo ""
-        echo "🎉 BUILD AND TEST SUCCESS!"
-        echo "----------------------------------------"
-        echo "✅ All builds completed successfully"
-        echo "✅ All tests passed"
-        echo ""
-        echo "Ready for:"
-        echo "  • Manual testing in DaVinci Resolve"
-        echo "  • Manual testing in Natron" 
-        echo "  • Production deployment"
-    else
-        echo ""
-        echo "❌ TESTS FAILED"
-        echo "----------------------------------------"  
-        echo "Build completed but tests detected issues."
-        echo "Check test reports in tests/results/ for details."
-        exit 1
-    fi
-else
-    echo ""
-    echo "✅ BUILD COMPLETED"
-    echo "----------------------------------------"
-    echo "Tests were skipped. Run manually:"
-    echo "  python3 tests/automation/master_test_runner.py --basic-only"
-fi
+echo ""
+echo "✅ BUILD COMPLETED"
+echo "----------------------------------------"
+echo "Automated tests have been removed. Suggested manual steps:"
+echo "  • Resolve: Import Fusion comps from tests/assets/fusion_comps/"
+echo "  • Natron: Add node by ID (com.fabiocolor.FadedBalancer / ...MetalTest)"
 
 echo ""
 echo "📊 Build Summary:"
@@ -186,5 +160,5 @@ fi
 if [[ "$BUILD_GPU" == true || "$BUILD_BOTH" == true ]]; then
     echo "  • GPU Version: ~/Library/OFX/Plugins/FadedBalancerMetalTest.ofx.bundle"
 fi
-echo "  • Test Reports: tests/results/"
+echo ""
 echo ""

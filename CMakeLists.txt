@@ -12,14 +12,18 @@ endif()
 # OpenFX headers
 set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 
-# CLEAN BUILD: Choose one of the two working implementations
-# Default: Full-featured CPU processing (COMPLETE v1.4.0 DCTL implementation)
+# CLEAN BUILD: Choose implementation
+# Option 1: Full-featured CPU processing (COMPLETE v1.4.0 DCTL implementation)
 # set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
 # set(USE_METAL OFF)
 
-# Option: Metal GPU acceleration (WORKING Metal structure, basic features only)
-set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
+# Option 2: Metal GPU acceleration with COMPLETE features (v1.4.0 implementation)
+set(SOURCE_FILE "src/FadedBalancerPro_Metal.cpp")
 set(USE_METAL ON)
+
+# Option 3: Basic Metal test (simple gain only)
+# set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
+# set(USE_METAL ON)
 
 add_library(FadedBalancerPro MODULE
   ${SOURCE_FILE}
@@ -45,8 +49,8 @@ endif()
 if(APPLE)
   if(USE_METAL)
     # Metal GPU version - different name to avoid conflict
-    set(BUNDLE_NAME "FadedBalancerMetalTest.ofx.bundle")
-    set(PLUGIN_BINARY_NAME "FadedBalancerMetalTest.ofx")
+    set(BUNDLE_NAME "FadedBalancerProMetal.ofx.bundle")
+    set(PLUGIN_BINARY_NAME "FadedBalancerProMetal.ofx")
   else()
     # CPU version
     set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
@@ -98,9 +102,8 @@ if(APPLE)
     endif()
   endif()
   
-  # Bundle metadata: ensure Info.plist is copied into the bundle
+  # Intentionally avoid Info.plist/PkgInfo as some hosts (Resolve) may ignore plugins with these present
   add_custom_command(TARGET FadedBalancerPro POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BUNDLE_CONTENTS_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/resources/Info_macOS.plist" "${BUNDLE_CONTENTS_DIR}/Info.plist"
     VERBATIM)
 endif()
