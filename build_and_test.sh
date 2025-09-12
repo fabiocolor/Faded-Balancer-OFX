@@ -141,7 +141,8 @@ if [[ "$BUILD_CPU" == true || "$BUILD_BOTH" == true ]]; then
 fi
 
 if [[ "$BUILD_GPU" == true || "$BUILD_BOTH" == true ]]; then
-    build_version "GPU" "src/FadedBalancerPro_Metal_Test.cpp" "ON"
+    # Build the full Metal GPU implementation (production)
+    build_version "GPU (Metal)" "src/FadedBalancerPro_Metal.cpp" "ON"
 fi
 
 # Run tests if requested
@@ -150,7 +151,7 @@ echo "✅ BUILD COMPLETED"
 echo "----------------------------------------"
 echo "Automated tests have been removed. Suggested manual steps:"
 echo "  • Resolve: Import Fusion comps from tests/assets/fusion_comps/"
-echo "  • Natron: Add node by ID (com.fabiocolor.FadedBalancer / ...MetalTest)"
+echo "  • Natron: Add node by ID (CPU: com.fabiocolor.FadedBalancer / GPU: com.fabiocolor.FadedBalancerMetal)"
 
 echo ""
 echo "📊 Build Summary:"
@@ -158,7 +159,7 @@ if [[ "$BUILD_CPU" == true || "$BUILD_BOTH" == true ]]; then
     echo "  • CPU Version: ~/Library/OFX/Plugins/FadedBalancerPro.ofx.bundle"
 fi
 if [[ "$BUILD_GPU" == true || "$BUILD_BOTH" == true ]]; then
-    echo "  • GPU Version: ~/Library/OFX/Plugins/FadedBalancerMetalTest.ofx.bundle"
+    echo "  • GPU Version: ~/Library/OFX/Plugins/FadedBalancerProMetal.ofx.bundle"
 fi
 echo ""
 echo ""

@@ -2,38 +2,17 @@
 
 ![Version](https://img.shields.io/badge/version-v1.4.0%20Metal%20✅-green)
 ![Status](https://img.shields.io/badge/status-Metal%20Pro%20Working!-brightgreen)
-![Branch](https://img.shields.io/badge/branch-001--fadedbalancer--ofx-blue)
+![Branch](https://img.shields.io/badge/builds-CPU%20%7C%20Metal-blue)
 
 A professional OFX plugin for balancing RGB channels and correcting faded film scans.
 
-## 🎉 MILESTONE: Metal Pro v1.4.0 Working!
+## 🎉 Production-Ready Builds
 
-**FadedBalancerPro Metal** is now **production ready** with full GPU acceleration! This represents complete feature parity with the CPU version plus Metal compute performance.
+**FadedBalancerPro** ships in two variants, both production-ready:
+- CPU: `FadedBalancerPro.ofx`
+- Metal GPU: `FadedBalancerProMetal.ofx`
 
-✅ **Working Implementations:**
-- **CPU Version** (`FadedBalancerPro.ofx`) - Production ready
-- **Metal GPU Version** (`FadedBalancerProMetal.ofx`) - **Production ready** 🚀
-
-The repository is now being prepared for **v1.5.0** development with enhanced multi-GPU support.
-
-<p align="center">
-  <a href="specs/001-fadedbalancer-ofx/spec.md">v1.5.0 Feature Spec</a> •
-  <a href="specs/001-fadedbalancer-ofx/plan.md">Implementation Plan</a> •
-  <a href="specs/001-fadedbalancer-ofx/tasks.md">Development Tasks</a>
-</p>
-
-## 🚀 v1.5.0 Development Status (Sept 2025)
-
-The project is actively developing version 1.5.0, a significant update with a focus on a more robust and feature-rich implementation. All development is guided by the official specification documents.
-
-### Key Features in Development for v1.5.0:
-- **Full DCTL Parity**: Ensuring the CPU output is 1:1 with the `v1.4.0` DCTL reference.
-- **Multi-Platform GPU Support**: Hardware acceleration for Metal, CUDA, and OpenCL.
-- **Enhanced Preset System**: A dynamic system to save, load, and manage presets as JSON files.
-- **Host Validation**: Manual verification in Resolve and Natron during development.
-- **Modular Codebase**: Refactoring the source code for better maintainability.
-
-## Quick Start (v1.5.0 Development Branch)
+## Quick Start
 
 ### Build Requirements
 - CMake 3.18+ 
@@ -49,7 +28,7 @@ bash ./build_and_test.sh --both
 # Build only CPU
 bash ./build_and_test.sh --cpu
 
-# Build only GPU (Metal Pro - WORKING!)
+# Build only GPU (Metal)
 bash ./build_and_test.sh --gpu
 ```
 
@@ -62,4 +41,8 @@ Manual installation (if needed) — bundles are in `build/`:
 -   **Windows**: Copy `FadedBalancerPro.ofx.bundle` to `C:\Program Files\Common Files\OFX\Plugins\`.
 -   **Linux**: Copy `FadedBalancerPro.ofx.bundle` to `/usr/OFX/Plugins/`.
 
-After installation, the plugin will be available in your OFX host application (e.g., DaVinci Resolve, Natron, Nuke).
+After installation, the plugins will be available in your OFX host application (e.g., DaVinci Resolve, Natron, Nuke).
+
+Identifiers in host:
+- CPU: name "FadedBalancerPro" (ID `com.fabiocolor.FadedBalancer`)
+- Metal: name "FadedBalancerPro Metal" (ID `com.fabiocolor.FadedBalancerMetal`)
