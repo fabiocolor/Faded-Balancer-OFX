@@ -18,8 +18,8 @@ set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 # set(USE_METAL OFF)
 
 # Option 2: Metal GPU acceleration with COMPLETE features (v1.4.0 implementation)
-set(SOURCE_FILE "src/FadedBalancerPro_Metal.cpp")
-set(USE_METAL ON)
+set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
+set(USE_METAL OFF)
 
 # Option 3: Basic Metal test (simple gain only)
 # set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
