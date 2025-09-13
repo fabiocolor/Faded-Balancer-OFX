@@ -13,7 +13,7 @@
 #define kPluginDescription "Professional film restoration for chromogenic dye fading correction"
 #define kPluginIdentifier "com.fabiocolor.FadedBalancer"
 #define kPluginVersionMajor 1
-#define kPluginVersionMinor 4
+#define kPluginVersionMinor 5
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -23,12 +23,13 @@ public:
     explicit ImageScaler(OFX::ImageEffect& p_Instance);
     virtual void multiThreadProcessImages(OfxRectI p_ProcWindow);
     void setSrcImg(OFX::Image* p_SrcImg);
-    void setGainValue(float gain);
     void setFilmParams(float fadeCorrection, float globalOffset, float globalShadows, float globalMidtones, float globalHighlights,
                       float redOffset, float redShadows, float redMidtones, float redHighlights,
                       float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
                       float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
                       int preset, bool preserveLuminance,
+                      float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                      float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
                       int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                       int blueDarkenWith, int blueLightenWith,
                       int copyRedSource, int copyGreenSource, int copyBlueSource,
@@ -36,7 +37,6 @@ public:
 
 private:
     OFX::Image* _srcImg;
-    float _gain;
     
     // Film restoration parameters - complete v1.4.0 set
     float _fadeCorrection;
@@ -46,7 +46,11 @@ private:
     float _blueOffset, _blueShadows, _blueMidtones, _blueHighlights;
     int _preset;
     bool _preserveLuminance;
-    
+
+    // Channel mixer parameters - v1.5.0 RGB matrix
+    float _redOutGreenIn, _redOutBlueIn, _greenOutRedIn;
+    float _greenOutBlueIn, _blueOutRedIn, _blueOutGreenIn;
+
     // Channel mixing and processing
     int _redDarkenWith, _redLightenWith, _greenDarkenWith, _greenLightenWith;
     int _blueDarkenWith, _blueLightenWith;
@@ -54,24 +58,29 @@ private:
     int _channelRemovalMode;
     bool _outputToCineon;
     
-    // Helper functions from v1.4.0 DCTL
+    // Helper functions from v1.5.0 DCTL
     float safe_pow(float x, float y);
     void applyLGGO(float& r, float& g, float& b, float offsetR, float offsetG, float offsetB,
                    float shadowsR, float shadowsG, float shadowsB,
                    float midtonesR, float midtonesG, float midtonesB,
                    float highlightsR, float highlightsG, float highlightsB);
     void applyFadeCorrection(float& r, float& g, float& b, float fadeCorrection);
+    void applyChannelMixer(float& r, float& g, float& b,
+                          float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                          float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn);
     float linearToCineon(float linear);
 };
 
 ImageScaler::ImageScaler(OFX::ImageEffect& p_Instance)
-    : OFX::ImageProcessor(p_Instance), _srcImg(nullptr), _gain(1.0f),
+    : OFX::ImageProcessor(p_Instance), _srcImg(nullptr),
       _fadeCorrection(0.0f), 
       _globalOffset(0.0f), _globalShadows(0.0f), _globalMidtones(1.0f), _globalHighlights(1.0f),
       _redOffset(0.0f), _redShadows(0.0f), _redMidtones(1.0f), _redHighlights(1.0f),
       _greenOffset(0.0f), _greenShadows(0.0f), _greenMidtones(1.0f), _greenHighlights(1.0f),
       _blueOffset(0.0f), _blueShadows(0.0f), _blueMidtones(1.0f), _blueHighlights(1.0f),
       _preset(0), _preserveLuminance(false),
+      _redOutGreenIn(0.0f), _redOutBlueIn(0.0f), _greenOutRedIn(0.0f),
+      _greenOutBlueIn(0.0f), _blueOutRedIn(0.0f), _blueOutGreenIn(0.0f),
       _redDarkenWith(0), _redLightenWith(0), _greenDarkenWith(0), _greenLightenWith(0),
       _blueDarkenWith(0), _blueLightenWith(0),
       _copyRedSource(0), _copyGreenSource(0), _copyBlueSource(0),
@@ -125,6 +134,20 @@ void ImageScaler::applyFadeCorrection(float& r, float& g, float& b, float fadeCo
     }
 }
 
+// v1.5.0 Channel Mixer - RGB matrix transformation for highlight recovery
+void ImageScaler::applyChannelMixer(float& r, float& g, float& b,
+                                   float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                                   float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn) {
+    // Apply RGB matrix transformation
+    float newR = r * 1.0f + g * redOutGreenIn + b * redOutBlueIn;
+    float newG = r * greenOutRedIn + g * 1.0f + b * greenOutBlueIn;
+    float newB = r * blueOutRedIn + g * blueOutGreenIn + b * 1.0f;
+
+    r = newR;
+    g = newG;
+    b = newB;
+}
+
 float ImageScaler::linearToCineon(float linear) {
     if (linear <= 0.0f) return 0.0f;
     float mapped = (1023.0f * (0.30102999566f * std::log10(linear * 0.9f) + 0.66666666667f)) / 1023.0f;
@@ -150,7 +173,7 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                 float b = srcPix[2];
                 float a = srcPix[3];
 
-                // === v1.4.0 PROCESSING PIPELINE ===
+                // === v1.5.0 PROCESSING PIPELINE ===
                 
                 // Local parameter copies for preset application
                 float fadeCorrection_l = _fadeCorrection;
@@ -267,8 +290,12 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                         r *= lumaScale; g *= lumaScale; b *= lumaScale;
                     }
                 }
-                
-                // 4. Channel Mixing (Darken/Lighten)
+
+                // 4. Channel Mixer - v1.5.0 RGB matrix transformation for highlight recovery
+                applyChannelMixer(r, g, b, _redOutGreenIn, _redOutBlueIn, _greenOutRedIn,
+                                 _greenOutBlueIn, _blueOutRedIn, _blueOutGreenIn);
+
+                // 5. Channel Mixing (Darken/Lighten)
                 if (_redDarkenWith == 1) r = std::min(r, g); // With Green
                 else if (_redDarkenWith == 2) r = std::min(r, b); // With Blue
                 if (_redLightenWith == 1) r = std::max(r, g); // With Green
@@ -304,8 +331,6 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                     b = linearToCineon(b);
                 }
 
-                // Apply test gain (for validation)
-                r *= _gain; g *= _gain; b *= _gain;
 
                 // Clamp to valid range
                 r = std::max(0.0f, std::min(r, 4.0f));
@@ -329,16 +354,14 @@ void ImageScaler::setSrcImg(OFX::Image* p_SrcImg)
     _srcImg = p_SrcImg;
 }
 
-void ImageScaler::setGainValue(float gain)
-{
-    _gain = gain;
-}
 
 void ImageScaler::setFilmParams(float fadeCorrection, float globalOffset, float globalShadows, float globalMidtones, float globalHighlights,
                                float redOffset, float redShadows, float redMidtones, float redHighlights,
                                float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
                                float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
                                int preset, bool preserveLuminance,
+                               float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                               float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
                                int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                                int blueDarkenWith, int blueLightenWith,
                                int copyRedSource, int copyGreenSource, int copyBlueSource,
@@ -363,7 +386,15 @@ void ImageScaler::setFilmParams(float fadeCorrection, float globalOffset, float 
     _blueHighlights = blueHighlights;
     _preset = preset;
     _preserveLuminance = preserveLuminance;
-    
+
+    // v1.5.0 channel mixer parameters
+    _redOutGreenIn = redOutGreenIn;
+    _redOutBlueIn = redOutBlueIn;
+    _greenOutRedIn = greenOutRedIn;
+    _greenOutBlueIn = greenOutBlueIn;
+    _blueOutRedIn = blueOutRedIn;
+    _blueOutGreenIn = blueOutGreenIn;
+
     _redDarkenWith = redDarkenWith;
     _redLightenWith = redLightenWith;
     _greenDarkenWith = greenDarkenWith;
@@ -399,7 +430,15 @@ private:
     OFX::DoubleParam* m_GlobalMidtones;
     OFX::DoubleParam* m_GlobalHighlights;
     OFX::BooleanParam* m_PreserveLuminance;
-    
+
+    // v1.5.0 Channel mixer parameters
+    OFX::DoubleParam* m_RedOutGreenIn;
+    OFX::DoubleParam* m_RedOutBlueIn;
+    OFX::DoubleParam* m_GreenOutRedIn;
+    OFX::DoubleParam* m_GreenOutBlueIn;
+    OFX::DoubleParam* m_BlueOutRedIn;
+    OFX::DoubleParam* m_BlueOutGreenIn;
+
     // Per-channel controls
     OFX::DoubleParam* m_RedOffset;
     OFX::DoubleParam* m_RedShadows;
@@ -430,7 +469,6 @@ private:
     OFX::BooleanParam* m_OutputToCineon;
     
     // Keep test gain for validation
-    OFX::DoubleParam* m_Gain;
 };
 
 FadedBalancerPlugin::FadedBalancerPlugin(OfxImageEffectHandle p_Handle)
@@ -447,7 +485,15 @@ FadedBalancerPlugin::FadedBalancerPlugin(OfxImageEffectHandle p_Handle)
     m_GlobalMidtones = fetchDoubleParam("globalMidtones");
     m_GlobalHighlights = fetchDoubleParam("globalHighlights");
     m_PreserveLuminance = fetchBooleanParam("preserveLuminance");
-    
+
+    // v1.5.0 Channel mixer parameters
+    m_RedOutGreenIn = fetchDoubleParam("redOutGreenIn");
+    m_RedOutBlueIn = fetchDoubleParam("redOutBlueIn");
+    m_GreenOutRedIn = fetchDoubleParam("greenOutRedIn");
+    m_GreenOutBlueIn = fetchDoubleParam("greenOutBlueIn");
+    m_BlueOutRedIn = fetchDoubleParam("blueOutRedIn");
+    m_BlueOutGreenIn = fetchDoubleParam("blueOutGreenIn");
+
     // Per-channel controls
     m_RedOffset = fetchDoubleParam("redOffset");
     m_RedShadows = fetchDoubleParam("redShadows");
@@ -478,7 +524,6 @@ FadedBalancerPlugin::FadedBalancerPlugin(OfxImageEffectHandle p_Handle)
     m_OutputToCineon = fetchBooleanParam("outputToCineon");
     
     // Keep test gain
-    m_Gain = fetchDoubleParam("gain");
 }
 
 void FadedBalancerPlugin::render(const OFX::RenderArguments& p_Args)
@@ -499,15 +544,7 @@ void FadedBalancerPlugin::render(const OFX::RenderArguments& p_Args)
 
 bool FadedBalancerPlugin::isIdentity(const OFX::IsIdentityArguments& p_Args, OFX::Clip*& p_IdentityClip, double& p_IdentityTime)
 {
-    double gain = 1.0;
-    m_Gain->getValueAtTime(p_Args.time, gain);
-
-    if (gain == 1.0)
-    {
-        p_IdentityClip = m_SrcClip;
-        p_IdentityTime = p_Args.time;
-        return true;
-    }
+    // Plugin always processes - return false
     return false;
 }
 
@@ -522,8 +559,7 @@ void FadedBalancerPlugin::setupAndProcess(ImageScaler& p_ImageScaler, const OFX:
         return;
     }
 
-    // Get all parameter values from v1.4.0 set
-    double gain = 1.0;
+    // Get all parameter values from v1.5.0 set
     double fadeCorrection = 0.0;
     double globalOffset = 0.0, globalShadows = 0.0, globalMidtones = 1.0, globalHighlights = 1.0;
     double redOffset = 0.0, redShadows = 0.0, redMidtones = 1.0, redHighlights = 1.0;
@@ -531,7 +567,11 @@ void FadedBalancerPlugin::setupAndProcess(ImageScaler& p_ImageScaler, const OFX:
     double blueOffset = 0.0, blueShadows = 0.0, blueMidtones = 1.0, blueHighlights = 1.0;
     int preset = 0;
     bool preserveLuminance = false;
-    
+
+    // v1.5.0 Channel mixer parameters
+    double redOutGreenIn = 0.0, redOutBlueIn = 0.0, greenOutRedIn = 0.0;
+    double greenOutBlueIn = 0.0, blueOutRedIn = 0.0, blueOutGreenIn = 0.0;
+
     int redDarkenWith = 0, redLightenWith = 0, greenDarkenWith = 0, greenLightenWith = 0;
     int blueDarkenWith = 0, blueLightenWith = 0;
     int copyRedSource = 0, copyGreenSource = 0, copyBlueSource = 0;
@@ -539,14 +579,21 @@ void FadedBalancerPlugin::setupAndProcess(ImageScaler& p_ImageScaler, const OFX:
     bool outputToCineon = false;
 
     // Fetch all values at current time
-    m_Gain->getValueAtTime(p_Args.time, gain);
     m_FadeCorrection->getValueAtTime(p_Args.time, fadeCorrection);
     m_GlobalOffset->getValueAtTime(p_Args.time, globalOffset);
     m_GlobalShadows->getValueAtTime(p_Args.time, globalShadows);
     m_GlobalMidtones->getValueAtTime(p_Args.time, globalMidtones);
     m_GlobalHighlights->getValueAtTime(p_Args.time, globalHighlights);
     m_PreserveLuminance->getValueAtTime(p_Args.time, preserveLuminance);
-    
+
+    // v1.5.0 Channel mixer parameters
+    m_RedOutGreenIn->getValueAtTime(p_Args.time, redOutGreenIn);
+    m_RedOutBlueIn->getValueAtTime(p_Args.time, redOutBlueIn);
+    m_GreenOutRedIn->getValueAtTime(p_Args.time, greenOutRedIn);
+    m_GreenOutBlueIn->getValueAtTime(p_Args.time, greenOutBlueIn);
+    m_BlueOutRedIn->getValueAtTime(p_Args.time, blueOutRedIn);
+    m_BlueOutGreenIn->getValueAtTime(p_Args.time, blueOutGreenIn);
+
     m_RedOffset->getValueAtTime(p_Args.time, redOffset);
     m_RedShadows->getValueAtTime(p_Args.time, redShadows);
     m_RedMidtones->getValueAtTime(p_Args.time, redMidtones);
@@ -576,13 +623,14 @@ void FadedBalancerPlugin::setupAndProcess(ImageScaler& p_ImageScaler, const OFX:
 
     p_ImageScaler.setDstImg(dst.get());
     p_ImageScaler.setSrcImg(src.get());
-    p_ImageScaler.setGainValue((float)gain);
-    p_ImageScaler.setFilmParams((float)fadeCorrection, 
+    p_ImageScaler.setFilmParams((float)fadeCorrection,
                                (float)globalOffset, (float)globalShadows, (float)globalMidtones, (float)globalHighlights,
                                (float)redOffset, (float)redShadows, (float)redMidtones, (float)redHighlights,
                                (float)greenOffset, (float)greenShadows, (float)greenMidtones, (float)greenHighlights,
                                (float)blueOffset, (float)blueShadows, (float)blueMidtones, (float)blueHighlights,
                                preset, preserveLuminance,
+                               (float)redOutGreenIn, (float)redOutBlueIn, (float)greenOutRedIn,
+                               (float)greenOutBlueIn, (float)blueOutRedIn, (float)blueOutGreenIn,
                                redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith,
                                blueDarkenWith, blueLightenWith,
                                copyRedSource, copyGreenSource, copyBlueSource,
@@ -896,6 +944,83 @@ void FadedBalancerPluginFactory::describeInContext(OFX::ImageEffectDescriptor& p
         page->addChild(*param);
     }
 
+    // v1.5.0 Channel Mixer - RGB matrix for highlight recovery
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("redOutGreenIn");
+        param->setLabels("🔴📈 Red from G", "🔴📈 Red from G", "🔴📈 Red from G");
+        param->setScriptName("redOutGreenIn");
+        param->setHint("Boost red highlights using green");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("redOutBlueIn");
+        param->setLabels("🔴📈 Red from B", "🔴📈 Red from B", "🔴📈 Red from B");
+        param->setScriptName("redOutBlueIn");
+        param->setHint("Boost red highlights using blue");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("greenOutRedIn");
+        param->setLabels("🟢📈 Green from R", "🟢📈 Green from R", "🟢📈 Green from R");
+        param->setScriptName("greenOutRedIn");
+        param->setHint("Boost green highlights using red");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("greenOutBlueIn");
+        param->setLabels("🟢📈 Green from B", "🟢📈 Green from B", "🟢📈 Green from B");
+        param->setScriptName("greenOutBlueIn");
+        param->setHint("Boost green highlights using blue");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("blueOutRedIn");
+        param->setLabels("🔵📈 Blue from R", "🔵📈 Blue from R", "🔵📈 Blue from R");
+        param->setScriptName("blueOutRedIn");
+        param->setHint("Boost blue highlights using red");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("blueOutGreenIn");
+        param->setLabels("🔵📈 Blue from G", "🔵📈 Blue from G", "🔵📈 Blue from G");
+        param->setScriptName("blueOutGreenIn");
+        param->setHint("Boost blue highlights using green");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+
+    {
+        OFX::BooleanParamDescriptor* param = p_Desc.defineBooleanParam("preserveLuminance");
+        param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance", "⚖️ Preserve Luminance");
+        param->setScriptName("preserveLuminance");
+        param->setHint("Keep overall brightness");
+        param->setDefault(false);
+        page->addChild(*param);
+    }
+
     // Channel mixing controls
     {
         OFX::ChoiceParamDescriptor* param = p_Desc.defineChoiceParam("redDarkenWith");
@@ -1029,18 +1154,6 @@ void FadedBalancerPluginFactory::describeInContext(OFX::ImageEffectDescriptor& p
         page->addChild(*param);
     }
 
-    // Keep the working gain for testing
-    {
-        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("gain");
-        param->setLabels("Test Gain", "Test Gain", "Test Gain");
-        param->setScriptName("gain");
-        param->setHint("Test multiplier (keep for validation)");
-        param->setDefault(1.0);
-        param->setRange(0.0, 4.0);
-        param->setIncrement(0.01);
-        param->setDisplayRange(0.0, 4.0);
-        page->addChild(*param);
-    }
 }
 
 OFX::ImageEffect* FadedBalancerPluginFactory::createInstance(OfxImageEffectHandle p_Handle, OFX::ContextEnum /*p_Context*/)

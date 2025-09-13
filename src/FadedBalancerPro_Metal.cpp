@@ -21,7 +21,7 @@
 #define kPluginDescription "Professional film restoration for chromogenic dye fading correction - GPU accelerated"
 #define kPluginIdentifier "com.fabiocolor.FadedBalancerMetal"
 #define kPluginVersionMajor 1
-#define kPluginVersionMinor 4
+#define kPluginVersionMinor 5
 
 #define kSupportsTiles false
 #define kSupportsMultiResolution true
@@ -45,12 +45,13 @@ const char* kernelSource =
 "    float blueOffset, blueShadows, blueMidtones, blueHighlights;\n"
 "    int preset;\n"
 "    bool preserveLuminance;\n"
+"    float redOutGreenIn, redOutBlueIn, greenOutRedIn;\n"
+"    float greenOutBlueIn, blueOutRedIn, blueOutGreenIn;\n"
 "    int redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith;\n"
 "    int blueDarkenWith, blueLightenWith;\n"
 "    int copyRedSource, copyGreenSource, copyBlueSource;\n"
 "    int channelRemovalMode;\n"
 "    bool outputToCineon;\n"
-"    float gain;\n"
 "};\n"
 "\n"
 "float safe_pow(float x, float y) {\n"
@@ -85,6 +86,17 @@ const char* kernelSource =
 "    }\n"
 "    \n"
 "    return rgb;\n"
+"}\n"
+"\n"
+"// v1.5.0 Channel Mixer - RGB matrix transformation for highlight recovery\n"
+"float3 applyChannelMixer(float3 rgb,\n"
+"                        float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,\n"
+"                        float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn) {\n"
+"    float3 newRgb;\n"
+"    newRgb.r = rgb.r * 1.0f + rgb.g * redOutGreenIn + rgb.b * redOutBlueIn;\n"
+"    newRgb.g = rgb.r * greenOutRedIn + rgb.g * 1.0f + rgb.b * greenOutBlueIn;\n"
+"    newRgb.b = rgb.r * blueOutRedIn + rgb.g * blueOutGreenIn + rgb.b * 1.0f;\n"
+"    return newRgb;\n"
 "}\n"
 "\n"
 "float3 applyChannelMixing(float3 rgb, \n"
@@ -229,7 +241,7 @@ const char* kernelSource =
 "    // Store original luminance for optional preservation\n"
 "    float preChannelLuma = rgb.r * 0.2126f + rgb.g * 0.7152f + rgb.b * 0.0722f;\n"
 "    \n"
-"    // === v1.4.0 PROCESSING PIPELINE ===\n"
+"    // === v1.5.0 PROCESSING PIPELINE ===\n"
 "    \n"
 "    // 1. Global adjustments\n"
 "    float3 globalOffset = float3(localParams.globalOffset);\n"
@@ -257,8 +269,13 @@ const char* kernelSource =
 "            rgb *= lumaScale;\n"
 "        }\n"
 "    }\n"
-"    \n"
-"    // 5. Channel mixing (using local preset modified blueDarkenWith)\n"
+"\n"
+"    // 5. Channel Mixer - v1.5.0 RGB matrix transformation for highlight recovery\n"
+"    rgb = applyChannelMixer(rgb,\n"
+"                           params.redOutGreenIn, params.redOutBlueIn, params.greenOutRedIn,\n"
+"                           params.greenOutBlueIn, params.blueOutRedIn, params.blueOutGreenIn);\n"
+"\n"
+"    // 6. Channel mixing (using local preset modified blueDarkenWith)\n"
 "    int blueDarkenWith_l = params.blueDarkenWith;\n"
 "    if (localParams.preset >= 1 && localParams.preset <= 10) {\n"
 "        blueDarkenWith_l = localParams.blueDarkenWith;\n"
@@ -269,20 +286,17 @@ const char* kernelSource =
 "                           params.greenDarkenWith, params.greenLightenWith,\n"
 "                           blueDarkenWith_l, params.blueLightenWith);\n"
 "    \n"
-"    // 6. Channel replacement\n"
+"    // 7. Channel replacement\n"
 "    rgb = applyChannelReplacement(rgb, \n"
 "                                localParams.copyRedSource, localParams.copyGreenSource, localParams.copyBlueSource);\n"
 "    \n"
-"    // 7. Channel removal\n"
+"    // 8. Channel removal\n"
 "    rgb = applyChannelRemoval(rgb, localParams.channelRemovalMode);\n"
 "    \n"
-"    // 8. Optional Cineon log output\n"
+"    // 9. Optional Cineon log output\n"
 "    if (localParams.outputToCineon) {\n"
 "        rgb = linearToCineonRGB(rgb);\n"
 "    }\n"
-"    \n"
-"    // 9. Apply gain\n"
-"    rgb *= localParams.gain;\n"
 "    \n"
 "    // Clamp to valid range\n"
 "    rgb = clamp(rgb, 0.0f, 4.0f);\n"
@@ -299,16 +313,18 @@ std::mutex s_PipelineQueueMutex;
 typedef std::unordered_map<id<MTLCommandQueue>, id<MTLComputePipelineState>> PipelineQueueMap;
 PipelineQueueMap s_PipelineQueueMap;
 
-void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height, 
+void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
                     float fadeCorrection, float globalOffset, float globalShadows, float globalMidtones, float globalHighlights,
                     float redOffset, float redShadows, float redMidtones, float redHighlights,
                     float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
                     float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
                     int preset, bool preserveLuminance,
+                    float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                    float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
                     int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                     int blueDarkenWith, int blueLightenWith,
                     int copyRedSource, int copyGreenSource, int copyBlueSource,
-                    int channelRemovalMode, bool outputToCineon, float gain,
+                    int channelRemovalMode, bool outputToCineon,
                     const float* p_Input, float* p_Output)
 {
     const char* kernelName = "FadedBalancerKernel";
@@ -377,12 +393,13 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
         float blueOffset, blueShadows, blueMidtones, blueHighlights;
         int preset;
         bool preserveLuminance;
+        float redOutGreenIn, redOutBlueIn, greenOutRedIn;
+        float greenOutBlueIn, blueOutRedIn, blueOutGreenIn;
         int redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith;
         int blueDarkenWith, blueLightenWith;
         int copyRedSource, copyGreenSource, copyBlueSource;
         int channelRemovalMode;
         bool outputToCineon;
-        float gain;
     } params;
     
     params.fadeCorrection = fadeCorrection;
@@ -404,6 +421,12 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
     params.blueHighlights = blueHighlights;
     params.preset = preset;
     params.preserveLuminance = preserveLuminance;
+    params.redOutGreenIn = redOutGreenIn;
+    params.redOutBlueIn = redOutBlueIn;
+    params.greenOutRedIn = greenOutRedIn;
+    params.greenOutBlueIn = greenOutBlueIn;
+    params.blueOutRedIn = blueOutRedIn;
+    params.blueOutGreenIn = blueOutGreenIn;
     params.redDarkenWith = redDarkenWith;
     params.redLightenWith = redLightenWith;
     params.greenDarkenWith = greenDarkenWith;
@@ -415,7 +438,6 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
     params.copyBlueSource = copyBlueSource;
     params.channelRemovalMode = channelRemovalMode;
     params.outputToCineon = outputToCineon;
-    params.gain = gain;
 
     id<MTLBuffer> srcDeviceBuf = reinterpret_cast<id<MTLBuffer>>(const_cast<float *>(p_Input));
     id<MTLBuffer> dstDeviceBuf = reinterpret_cast<id<MTLBuffer>>(p_Output);
@@ -462,10 +484,12 @@ public:
                       float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
                       float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
                       int preset, bool preserveLuminance,
+                      float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                      float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
                       int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                       int blueDarkenWith, int blueLightenWith,
                       int copyRedSource, int copyGreenSource, int copyBlueSource,
-                      int channelRemovalMode, bool outputToCineon, float gain);
+                      int channelRemovalMode, bool outputToCineon);
 
 private:
     OFX::Image* _srcImg;
@@ -478,12 +502,13 @@ private:
     float _blueOffset, _blueShadows, _blueMidtones, _blueHighlights;
     int _preset;
     bool _preserveLuminance;
+    float _redOutGreenIn, _redOutBlueIn, _greenOutRedIn;
+    float _greenOutBlueIn, _blueOutRedIn, _blueOutGreenIn;
     int _redDarkenWith, _redLightenWith, _greenDarkenWith, _greenLightenWith;
     int _blueDarkenWith, _blueLightenWith;
     int _copyRedSource, _copyGreenSource, _copyBlueSource;
     int _channelRemovalMode;
     bool _outputToCineon;
-    float _gain;
     
     // CPU fallback functions
     float safe_pow(float x, float y);
@@ -502,10 +527,12 @@ FadedBalancerProcessor::FadedBalancerProcessor(OFX::ImageEffect& p_Instance)
       _greenOffset(0.0f), _greenShadows(0.0f), _greenMidtones(1.0f), _greenHighlights(1.0f),
       _blueOffset(0.0f), _blueShadows(0.0f), _blueMidtones(1.0f), _blueHighlights(1.0f),
       _preset(0), _preserveLuminance(false),
+      _redOutGreenIn(0.0f), _redOutBlueIn(0.0f), _greenOutRedIn(0.0f),
+      _greenOutBlueIn(0.0f), _blueOutRedIn(0.0f), _blueOutGreenIn(0.0f),
       _redDarkenWith(0), _redLightenWith(0), _greenDarkenWith(0), _greenLightenWith(0),
       _blueDarkenWith(0), _blueLightenWith(0),
       _copyRedSource(0), _copyGreenSource(0), _copyBlueSource(0),
-      _channelRemovalMode(0), _outputToCineon(false), _gain(1.0f)
+      _channelRemovalMode(0), _outputToCineon(false)
 {
 }
 
@@ -519,16 +546,18 @@ void FadedBalancerProcessor::processImagesMetal()
     float* input = static_cast<float*>(_srcImg->getPixelData());
     float* output = static_cast<float*>(_dstImg->getPixelData());
 
-    RunMetalKernel(_pMetalCmdQ, width, height, 
+    RunMetalKernel(_pMetalCmdQ, width, height,
                    _fadeCorrection, _globalOffset, _globalShadows, _globalMidtones, _globalHighlights,
                    _redOffset, _redShadows, _redMidtones, _redHighlights,
                    _greenOffset, _greenShadows, _greenMidtones, _greenHighlights,
                    _blueOffset, _blueShadows, _blueMidtones, _blueHighlights,
                    _preset, _preserveLuminance,
+                   _redOutGreenIn, _redOutBlueIn, _greenOutRedIn,
+                   _greenOutBlueIn, _blueOutRedIn, _blueOutGreenIn,
                    _redDarkenWith, _redLightenWith, _greenDarkenWith, _greenLightenWith,
                    _blueDarkenWith, _blueLightenWith,
                    _copyRedSource, _copyGreenSource, _copyBlueSource,
-                   _channelRemovalMode, _outputToCineon, _gain,
+                   _channelRemovalMode, _outputToCineon,
                    input, output);
 #endif
 }
@@ -602,9 +631,6 @@ void FadedBalancerProcessor::multiThreadProcessImages(OfxRectI p_ProcWindow)
                 // Apply presets, global adjustments, fade correction, per-channel processing, etc.
                 // [Full CPU implementation would be copied here, but keeping it shorter for space]
                 
-                // For now, simplified version that applies basic gain
-                r *= _gain; g *= _gain; b *= _gain;
-                
                 r = std::max(0.0f, std::min(r, 4.0f));
                 g = std::max(0.0f, std::min(g, 4.0f));
                 b = std::max(0.0f, std::min(b, 4.0f));
@@ -631,10 +657,12 @@ void FadedBalancerProcessor::setFilmParams(float fadeCorrection, float globalOff
                                float greenOffset, float greenShadows, float greenMidtones, float greenHighlights,
                                float blueOffset, float blueShadows, float blueMidtones, float blueHighlights,
                                int preset, bool preserveLuminance,
+                               float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                               float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
                                int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                                int blueDarkenWith, int blueLightenWith,
                                int copyRedSource, int copyGreenSource, int copyBlueSource,
-                               int channelRemovalMode, bool outputToCineon, float gain)
+                               int channelRemovalMode, bool outputToCineon)
 {
     _fadeCorrection = fadeCorrection;
     _globalOffset = globalOffset;
@@ -655,7 +683,16 @@ void FadedBalancerProcessor::setFilmParams(float fadeCorrection, float globalOff
     _blueHighlights = blueHighlights;
     _preset = preset;
     _preserveLuminance = preserveLuminance;
-    
+
+    // v1.5.0 Channel mixer parameters
+    _redOutGreenIn = redOutGreenIn;
+    _redOutBlueIn = redOutBlueIn;
+    _greenOutRedIn = greenOutRedIn;
+    _greenOutBlueIn = greenOutBlueIn;
+    _blueOutRedIn = blueOutRedIn;
+    _blueOutGreenIn = blueOutGreenIn;
+
+
     _redDarkenWith = redDarkenWith;
     _redLightenWith = redLightenWith;
     _greenDarkenWith = greenDarkenWith;
@@ -667,7 +704,6 @@ void FadedBalancerProcessor::setFilmParams(float fadeCorrection, float globalOff
     _copyBlueSource = copyBlueSource;
     _channelRemovalMode = channelRemovalMode;
     _outputToCineon = outputToCineon;
-    _gain = gain;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -694,7 +730,15 @@ private:
     OFX::DoubleParam* m_GlobalMidtones;
     OFX::DoubleParam* m_GlobalHighlights;
     OFX::BooleanParam* m_PreserveLuminance;
-    
+
+    // v1.5.0 Channel mixer parameters
+    OFX::DoubleParam* m_RedOutGreenIn;
+    OFX::DoubleParam* m_RedOutBlueIn;
+    OFX::DoubleParam* m_GreenOutRedIn;
+    OFX::DoubleParam* m_GreenOutBlueIn;
+    OFX::DoubleParam* m_BlueOutRedIn;
+    OFX::DoubleParam* m_BlueOutGreenIn;
+
     // Per-channel controls
     OFX::DoubleParam* m_RedOffset;
     OFX::DoubleParam* m_RedShadows;
@@ -723,8 +767,6 @@ private:
     OFX::ChoiceParam* m_CopyBlueSource;
     OFX::ChoiceParam* m_ChannelRemovalMode;
     OFX::BooleanParam* m_OutputToCineon;
-    
-    OFX::DoubleParam* m_Gain;
 };
 
 FadedBalancerMetalPlugin::FadedBalancerMetalPlugin(OfxImageEffectHandle p_Handle)
@@ -741,7 +783,15 @@ FadedBalancerMetalPlugin::FadedBalancerMetalPlugin(OfxImageEffectHandle p_Handle
     m_GlobalMidtones = fetchDoubleParam("globalMidtones");
     m_GlobalHighlights = fetchDoubleParam("globalHighlights");
     m_PreserveLuminance = fetchBooleanParam("preserveLuminance");
-    
+
+    // v1.5.0 Channel mixer parameters
+    m_RedOutGreenIn = fetchDoubleParam("redOutGreenIn");
+    m_RedOutBlueIn = fetchDoubleParam("redOutBlueIn");
+    m_GreenOutRedIn = fetchDoubleParam("greenOutRedIn");
+    m_GreenOutBlueIn = fetchDoubleParam("greenOutBlueIn");
+    m_BlueOutRedIn = fetchDoubleParam("blueOutRedIn");
+    m_BlueOutGreenIn = fetchDoubleParam("blueOutGreenIn");
+
     // Per-channel controls
     m_RedOffset = fetchDoubleParam("redOffset");
     m_RedShadows = fetchDoubleParam("redShadows");
@@ -771,7 +821,6 @@ FadedBalancerMetalPlugin::FadedBalancerMetalPlugin(OfxImageEffectHandle p_Handle
     m_ChannelRemovalMode = fetchChoiceParam("channelRemovalMode");
     m_OutputToCineon = fetchBooleanParam("outputToCineon");
     
-    m_Gain = fetchDoubleParam("gain");
 }
 
 void FadedBalancerMetalPlugin::render(const OFX::RenderArguments& p_Args)
@@ -788,15 +837,7 @@ void FadedBalancerMetalPlugin::render(const OFX::RenderArguments& p_Args)
 
 bool FadedBalancerMetalPlugin::isIdentity(const OFX::IsIdentityArguments& p_Args, OFX::Clip*& p_IdentityClip, double& p_IdentityTime)
 {
-    double gain = 1.0;
-    m_Gain->getValueAtTime(p_Args.time, gain);
-
-    if (gain == 1.0)
-    {
-        p_IdentityClip = m_SrcClip;
-        p_IdentityTime = p_Args.time;
-        return true;
-    }
+    // Plugin always processes - return false
     return false;
 }
 
@@ -815,7 +856,6 @@ void FadedBalancerMetalPlugin::setupAndProcess(FadedBalancerProcessor& p_Process
     }
 
     // Get all parameter values from v1.4.0 set (same as CPU version)
-    double gain = 1.0;
     double fadeCorrection = 0.0;
     double globalOffset = 0.0, globalShadows = 0.0, globalMidtones = 1.0, globalHighlights = 1.0;
     double redOffset = 0.0, redShadows = 0.0, redMidtones = 1.0, redHighlights = 1.0;
@@ -823,7 +863,11 @@ void FadedBalancerMetalPlugin::setupAndProcess(FadedBalancerProcessor& p_Process
     double blueOffset = 0.0, blueShadows = 0.0, blueMidtones = 1.0, blueHighlights = 1.0;
     int preset = 0;
     bool preserveLuminance = false;
-    
+
+    // v1.5.0 Channel mixer parameters
+    double redOutGreenIn = 0.0, redOutBlueIn = 0.0, greenOutRedIn = 0.0;
+    double greenOutBlueIn = 0.0, blueOutRedIn = 0.0, blueOutGreenIn = 0.0;
+
     int redDarkenWith = 0, redLightenWith = 0, greenDarkenWith = 0, greenLightenWith = 0;
     int blueDarkenWith = 0, blueLightenWith = 0;
     int copyRedSource = 0, copyGreenSource = 0, copyBlueSource = 0;
@@ -831,14 +875,21 @@ void FadedBalancerMetalPlugin::setupAndProcess(FadedBalancerProcessor& p_Process
     bool outputToCineon = false;
 
     // Fetch all values at current time (same as CPU version)
-    m_Gain->getValueAtTime(p_Args.time, gain);
     m_FadeCorrection->getValueAtTime(p_Args.time, fadeCorrection);
     m_GlobalOffset->getValueAtTime(p_Args.time, globalOffset);
     m_GlobalShadows->getValueAtTime(p_Args.time, globalShadows);
     m_GlobalMidtones->getValueAtTime(p_Args.time, globalMidtones);
     m_GlobalHighlights->getValueAtTime(p_Args.time, globalHighlights);
     m_PreserveLuminance->getValueAtTime(p_Args.time, preserveLuminance);
-    
+
+    // v1.5.0 Channel mixer parameters
+    m_RedOutGreenIn->getValueAtTime(p_Args.time, redOutGreenIn);
+    m_RedOutBlueIn->getValueAtTime(p_Args.time, redOutBlueIn);
+    m_GreenOutRedIn->getValueAtTime(p_Args.time, greenOutRedIn);
+    m_GreenOutBlueIn->getValueAtTime(p_Args.time, greenOutBlueIn);
+    m_BlueOutRedIn->getValueAtTime(p_Args.time, blueOutRedIn);
+    m_BlueOutGreenIn->getValueAtTime(p_Args.time, blueOutGreenIn);
+
     m_RedOffset->getValueAtTime(p_Args.time, redOffset);
     m_RedShadows->getValueAtTime(p_Args.time, redShadows);
     m_RedMidtones->getValueAtTime(p_Args.time, redMidtones);
@@ -870,16 +921,18 @@ void FadedBalancerMetalPlugin::setupAndProcess(FadedBalancerProcessor& p_Process
     p_Processor.setSrcImg(src.get());
     p_Processor.setGPURenderArgs(p_Args);
     p_Processor.setRenderWindow(p_Args.renderWindow);
-    p_Processor.setFilmParams((float)fadeCorrection, 
+    p_Processor.setFilmParams((float)fadeCorrection,
                                (float)globalOffset, (float)globalShadows, (float)globalMidtones, (float)globalHighlights,
                                (float)redOffset, (float)redShadows, (float)redMidtones, (float)redHighlights,
                                (float)greenOffset, (float)greenShadows, (float)greenMidtones, (float)greenHighlights,
                                (float)blueOffset, (float)blueShadows, (float)blueMidtones, (float)blueHighlights,
                                preset, preserveLuminance,
+                               (float)redOutGreenIn, (float)redOutBlueIn, (float)greenOutRedIn,
+                               (float)greenOutBlueIn, (float)blueOutRedIn, (float)blueOutGreenIn,
                                redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith,
                                blueDarkenWith, blueLightenWith,
                                copyRedSource, copyGreenSource, copyBlueSource,
-                               channelRemovalMode, outputToCineon, (float)gain);
+                               channelRemovalMode, outputToCineon);
     
     p_Processor.process();
 }
@@ -1182,6 +1235,83 @@ void FadedBalancerMetalPluginFactory::describeInContext(OFX::ImageEffectDescript
         page->addChild(*param);
     }
 
+    // v1.5.0 Channel Mixer - RGB matrix for highlight recovery
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("redOutGreenIn");
+        param->setLabels("🔴📈 Red from G", "🔴📈 Red from G", "🔴📈 Red from G");
+        param->setScriptName("redOutGreenIn");
+        param->setHint("Boost red highlights using green");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("redOutBlueIn");
+        param->setLabels("🔴📈 Red from B", "🔴📈 Red from B", "🔴📈 Red from B");
+        param->setScriptName("redOutBlueIn");
+        param->setHint("Boost red highlights using blue");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("greenOutRedIn");
+        param->setLabels("🟢📈 Green from R", "🟢📈 Green from R", "🟢📈 Green from R");
+        param->setScriptName("greenOutRedIn");
+        param->setHint("Boost green highlights using red");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("greenOutBlueIn");
+        param->setLabels("🟢📈 Green from B", "🟢📈 Green from B", "🟢📈 Green from B");
+        param->setScriptName("greenOutBlueIn");
+        param->setHint("Boost green highlights using blue");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("blueOutRedIn");
+        param->setLabels("🔵📈 Blue from R", "🔵📈 Blue from R", "🔵📈 Blue from R");
+        param->setScriptName("blueOutRedIn");
+        param->setHint("Boost blue highlights using red");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+    {
+        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("blueOutGreenIn");
+        param->setLabels("🔵📈 Blue from G", "🔵📈 Blue from G", "🔵📈 Blue from G");
+        param->setScriptName("blueOutGreenIn");
+        param->setHint("Boost blue highlights using green");
+        param->setDefault(0.0);
+        param->setRange(-2.0, 2.0);
+        param->setIncrement(0.001);
+        param->setDisplayRange(-2.0, 2.0);
+        page->addChild(*param);
+    }
+
+    {
+        OFX::BooleanParamDescriptor* param = p_Desc.defineBooleanParam("preserveLuminance");
+        param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance", "⚖️ Preserve Luminance");
+        param->setScriptName("preserveLuminance");
+        param->setHint("Keep overall brightness");
+        param->setDefault(false);
+        page->addChild(*param);
+    }
+
     // Channel mixing controls (same as CPU version)
     {
         OFX::ChoiceParamDescriptor* param = p_Desc.defineChoiceParam("redDarkenWith");
@@ -1315,17 +1445,6 @@ void FadedBalancerMetalPluginFactory::describeInContext(OFX::ImageEffectDescript
         page->addChild(*param);
     }
 
-    {
-        OFX::DoubleParamDescriptor* param = p_Desc.defineDoubleParam("gain");
-        param->setLabels("Gain", "Gain", "Gain");
-        param->setScriptName("gain");
-        param->setHint("Overall multiplier");
-        param->setDefault(1.0);
-        param->setRange(0.0, 4.0);
-        param->setIncrement(0.01);
-        param->setDisplayRange(0.0, 4.0);
-        page->addChild(*param);
-    }
 }
 
 OFX::ImageEffect* FadedBalancerMetalPluginFactory::createInstance(OfxImageEffectHandle p_Handle, OFX::ContextEnum /*p_Context*/)
