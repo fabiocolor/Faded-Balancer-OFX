@@ -52,11 +52,11 @@ build_version() {
     done
     
     # Also install to system-wide location for Resolve (requires admin)
-    if [ -d "/Library/OFX/Plugins" ]; then
-        echo "  • Installing to system OFX directory (requires admin permissions)..."
-        echo "    You may be prompted for your password..."
-        sudo cp -R *.ofx.bundle /Library/OFX/Plugins/ 2>/dev/null || echo "    Warning: Could not install to system directory"
-    fi
+    echo "  • Installing to system OFX directory (requires admin permissions)..."
+    echo "    You may be prompted for your password..."
+    osascript -e "do shell script \"mkdir -p /Library/OFX/Plugins\" with administrator privileges" 2>/dev/null || echo "    Warning: Could not create system directory"
+    osascript -e "do shell script \"cp -R $PWD/*.ofx.bundle /Library/OFX/Plugins/\" with administrator privileges" 2>/dev/null || echo "    Warning: Could not install to system directory"
+    osascript -e "do shell script \"chmod -R 755 /Library/OFX/Plugins/FadedBalancer*\" with administrator privileges" 2>/dev/null || echo "    Warning: Could not set permissions"
     
     cd ..
     echo "  ✅ $version_name build completed"

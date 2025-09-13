@@ -2,7 +2,7 @@
 //  FadedBalancerMetal.metal
 //  Metal shader implementation for FadedBalancer Pro
 //
-//  Based on FadedBalancerOFXv1.4.0.dctl
+//  Based on FadedBalancerOFXv1.5.0.dctl
 //
 
 #include <metal_stdlib>
@@ -16,6 +16,8 @@ struct FadedBalancerParams {
     float blueOffset, blueShadows, blueMidtones, blueHighlights;
     int preset;
     bool preserveLuminance;
+    float redOutGreenIn, redOutBlueIn, greenOutRedIn;
+    float greenOutBlueIn, blueOutRedIn, blueOutGreenIn;
     int redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith;
     int blueDarkenWith, blueLightenWith;
     int copyRedSource, copyGreenSource, copyBlueSource;
@@ -70,6 +72,17 @@ float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
     }
     
     return rgb;
+}
+
+// v1.5.0 Channel Mixer - RGB matrix transformation for highlight recovery
+float3 applyChannelMixer(float3 rgb,
+                        float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
+                        float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn) {
+    float3 newRgb;
+    newRgb.r = rgb.r * 1.0f + rgb.g * redOutGreenIn + rgb.b * redOutBlueIn;
+    newRgb.g = rgb.r * greenOutRedIn + rgb.g * 1.0f + rgb.b * greenOutBlueIn;
+    newRgb.b = rgb.r * blueOutRedIn + rgb.g * blueOutGreenIn + rgb.b * 1.0f;
+    return newRgb;
 }
 
 // Channel mixing operations
@@ -289,7 +302,7 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
     // Store original luminance for optional preservation - use Rec.709 weights
     float preChannelLuma = rgb.r * 0.2126f + rgb.g * 0.7152f + rgb.b * 0.0722f;
     
-    // === v1.4.0 PROCESSING PIPELINE ===
+    // === v1.5.0 PROCESSING PIPELINE ===
     
     // 1. Global adjustments
     float3 globalOffset = float3(localParams.globalOffset);
@@ -317,8 +330,13 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
             rgb *= lumaScale;
         }
     }
-    
-    // 5. Channel mixing (using local preset modified blueDarkenWith)
+
+    // 5. Channel Mixer - v1.5.0 RGB matrix transformation for highlight recovery
+    rgb = applyChannelMixer(rgb,
+                           params.redOutGreenIn, params.redOutBlueIn, params.greenOutRedIn,
+                           params.greenOutBlueIn, params.blueOutRedIn, params.blueOutGreenIn);
+
+    // 6. Channel mixing (using local preset modified blueDarkenWith)
     int blueDarkenWith_l = params.blueDarkenWith; // Keep original for non-preset changes
     if (localParams.preset >= 1 && localParams.preset <= 10) {
         blueDarkenWith_l = localParams.blueDarkenWith; // Use preset-modified value
@@ -329,14 +347,14 @@ kernel void fadedBalancerMetal(texture2d<float, access::read> srcTexture [[textu
                            params.greenDarkenWith, params.greenLightenWith,
                            blueDarkenWith_l, params.blueLightenWith);
     
-    // 6. Channel replacement
+    // 7. Channel replacement
     rgb = applyChannelReplacement(rgb, 
                                 localParams.copyRedSource, localParams.copyGreenSource, localParams.copyBlueSource);
     
-    // 7. Channel removal
+    // 8. Channel removal
     rgb = applyChannelRemoval(rgb, localParams.channelRemovalMode);
     
-    // 8. Optional Cineon log output
+    // 9. Optional Cineon log output
     if (localParams.outputToCineon) {
         rgb = linearToCineonRGB(rgb);
     }
