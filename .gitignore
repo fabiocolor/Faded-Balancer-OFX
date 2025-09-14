@@ -8,5 +8,13 @@
 # Editor/IDE
 .vscode/
 
-# Nested legacy repo (kept locally, not tracked)
-Faded-Balancer-OPEN-FX/
+# Development artifacts  
+.claude/
+.venv/
+*.bak
+
+# Legacy/comparison files
+Faded-Balancer-*/
+Screenshots/
+PRESETS/
+CLAUDE.md
