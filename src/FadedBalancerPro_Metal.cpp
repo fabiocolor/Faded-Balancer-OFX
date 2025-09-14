@@ -52,6 +52,7 @@ const char* kernelSource =
 "    int copyRedSource, copyGreenSource, copyBlueSource;\n"
 "    int channelRemovalMode;\n"
 "    bool outputToCineon;\n"
+"    float gain;\n"
 "};\n"
 "\n"
 "float safe_pow(float x, float y) {\n"
@@ -62,9 +63,9 @@ const char* kernelSource =
 "                 float3 offset, float3 shadows, float3 midtones, float3 highlights) {\n"
 "    rgb += offset;\n"
 "    rgb += shadows;\n"
-"    rgb.r = safe_pow(rgb.r, 1.0f / max(midtones.r, 1e-6f));\n"
-"    rgb.g = safe_pow(rgb.g, 1.0f / max(midtones.g, 1e-6f));\n"
-"    rgb.b = safe_pow(rgb.b, 1.0f / max(midtones.b, 1e-6f));\n"
+"    rgb.r = safe_pow(rgb.r, 1.0f / midtones.r);\n"
+"    rgb.g = safe_pow(rgb.g, 1.0f / midtones.g);\n"
+"    rgb.b = safe_pow(rgb.b, 1.0f / midtones.b);\n"
 "    rgb *= highlights;\n"
 "    return rgb;\n"
 "}\n"
@@ -166,17 +167,17 @@ const char* kernelSource =
 "        case 1: // Red Compress Mid\n"
 "            params.globalOffset = 0.090f; params.globalHighlights = 0.920f;\n"
 "            params.redMidtones = 0.437f; params.redHighlights = 1.426f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 2: // Balanced Aggregate\n"
 "            params.globalOffset = 0.035f;\n"
 "            params.redMidtones = 0.325f; params.redHighlights = 1.269f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 3: // Red Compress Hi Lift\n"
 "            params.globalOffset = 0.043f; params.globalHighlights = 1.112f;\n"
 "            params.redMidtones = 0.212f; params.redHighlights = 1.269f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 4: // Red Comp Blue Tweak\n"
 "            params.globalHighlights = 1.089f;\n"
@@ -188,13 +189,13 @@ const char* kernelSource =
 "            params.redOffset = -0.229f; params.redShadows = -0.500f;\n"
 "            params.redMidtones = 1.471f; params.redHighlights = 3.000f;\n"
 "            params.greenHighlights = 0.954f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 6: // Mild Corrective\n"
 "            params.globalOffset = 0.097f; params.globalHighlights = 0.842f;\n"
-"            params.redMidtones = 0.325f;\n"
+"            params.redMidtones = 0.325f; params.redHighlights = 1.000f;\n"
 "            params.blueHighlights = 1.067f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 7: // Neutral Red Mid Tweak\n"
 "            params.globalOffset = -0.043f;\n"
@@ -203,18 +204,18 @@ const char* kernelSource =
 "        case 8: // Strong Red Compress\n"
 "            params.globalOffset = 0.120f; params.globalHighlights = 0.864f;\n"
 "            params.redShadows = 0.004f; params.redMidtones = 0.235f; params.redHighlights = 1.426f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 9: // Neg Offset Blue Cut\n"
 "            params.globalOffset = -0.167f; params.globalHighlights = 1.067f;\n"
 "            params.redMidtones = 0.235f; params.redHighlights = 1.629f;\n"
 "            params.blueShadows = -0.260f; params.blueHighlights = 1.179f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "        case 10: // Highlight Lift Blue Shadow\n"
 "            params.globalOffset = 0.035f; params.globalHighlights = 1.200f;\n"
 "            params.blueShadows = -0.080f; params.blueHighlights = 1.060f;\n"
-"            params.blueDarkenWith = 1;\n"
+"            params.blueDarkenWith = 2;\n"
 "            break;\n"
 "    }\n"
 "}\n"
@@ -324,7 +325,7 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
                     int redDarkenWith, int redLightenWith, int greenDarkenWith, int greenLightenWith,
                     int blueDarkenWith, int blueLightenWith,
                     int copyRedSource, int copyGreenSource, int copyBlueSource,
-                    int channelRemovalMode, bool outputToCineon,
+                    int channelRemovalMode, bool outputToCineon, float gain,
                     const float* p_Input, float* p_Output)
 {
     const char* kernelName = "FadedBalancerKernel";
@@ -400,6 +401,7 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
         int copyRedSource, copyGreenSource, copyBlueSource;
         int channelRemovalMode;
         bool outputToCineon;
+        float gain;
     } params;
     
     params.fadeCorrection = fadeCorrection;
@@ -438,6 +440,7 @@ void RunMetalKernel(void* p_CmdQ, int p_Width, int p_Height,
     params.copyBlueSource = copyBlueSource;
     params.channelRemovalMode = channelRemovalMode;
     params.outputToCineon = outputToCineon;
+    params.gain = gain;
 
     id<MTLBuffer> srcDeviceBuf = reinterpret_cast<id<MTLBuffer>>(const_cast<float *>(p_Input));
     id<MTLBuffer> dstDeviceBuf = reinterpret_cast<id<MTLBuffer>>(p_Output);
@@ -557,7 +560,7 @@ void FadedBalancerProcessor::processImagesMetal()
                    _redDarkenWith, _redLightenWith, _greenDarkenWith, _greenLightenWith,
                    _blueDarkenWith, _blueLightenWith,
                    _copyRedSource, _copyGreenSource, _copyBlueSource,
-                   _channelRemovalMode, _outputToCineon,
+                   _channelRemovalMode, _outputToCineon, 1.0f,  // gain = 1.0f (neutral)
                    input, output);
 #endif
 }
@@ -574,9 +577,9 @@ void FadedBalancerProcessor::applyLGGO(float& r, float& g, float& b,
                            float highlightsR, float highlightsG, float highlightsB) {
     r += offsetR; g += offsetG; b += offsetB;
     r += shadowsR; g += shadowsG; b += shadowsB;
-    r = safe_pow(r, 1.0f / std::max(midtonesR, 1e-6f));
-    g = safe_pow(g, 1.0f / std::max(midtonesG, 1e-6f));
-    b = safe_pow(b, 1.0f / std::max(midtonesB, 1e-6f));
+    r = safe_pow(r, 1.0f / midtonesR);
+    g = safe_pow(g, 1.0f / midtonesG);
+    b = safe_pow(b, 1.0f / midtonesB);
     r *= highlightsR; g *= highlightsG; b *= highlightsB;
 }
 
