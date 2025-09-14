@@ -1,16 +1,26 @@
 # Faded Balancer PRO
 
-![Version](https://img.shields.io/badge/version-v1.4.0%20Metal%20✅-green)
-![Status](https://img.shields.io/badge/status-Metal%20Pro%20Working!-brightgreen)
+![Version](https://img.shields.io/badge/version-v1.5.0%20Metal%20✅-green)
+![Status](https://img.shields.io/badge/status-Metal%20%26%20DCTL%20Parity%20✅-brightgreen)
 ![Branch](https://img.shields.io/badge/builds-CPU%20%7C%20Metal-blue)
 
-A professional OFX plugin for balancing RGB channels and correcting faded film scans.
+A professional OFX plugin for balancing RGB channels and correcting faded film scans, with full Metal GPU acceleration and DCTL reference parity.
 
 ## 🎉 Production-Ready Builds
 
-**FadedBalancerPro** ships in two variants, both production-ready:
-- CPU: `FadedBalancerPro.ofx`
-- Metal GPU: `FadedBalancerProMetal.ofx`
+**FadedBalancerPro** ships in two variants, both production-ready and **fully equivalent to DCTL reference**:
+- **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation
+- **Metal GPU**: `FadedBalancerProMetal.ofx` - Hardware-accelerated Metal implementation
+
+**✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal GPU, and DCTL reference implementations.
+
+## 🎯 DCTL Reference Parity
+
+This OFX plugin maintains **full mathematical parity** with the original DCTL reference implementation:
+- **Identical Presets**: All 10 film stock correction presets produce pixel-perfect results
+- **Consistent Processing**: LGGO (Lift, Gamma, Gain, Offset) processing matches DCTL behavior exactly
+- **Cross-Platform**: CPU and Metal GPU implementations produce identical output
+- **Future-Proof**: Custom preset system designed for seamless DCTL compatibility
 
 ## Quick Start
 

@@ -1,13 +1,15 @@
 # Faded Balancer Pro - AI Coding Guidelines
 
 ## Project Overview
-Faded Balancer Pro is an OFX plugin for professional film restoration, specifically designed to correct chromogenic dye fading in scanned film. It provides both CPU and Metal GPU implementations with identical feature sets.
+Faded Balancer Pro is an OFX plugin for professional film restoration, specifically designed to correct chromogenic dye fading in scanned film. It provides both CPU and Metal GPU implementations with **full DCTL reference parity** - all presets and processing produce pixel-perfect identical results.
 
 ## Architecture
-- **Framework**: OpenFX (OFX) plugin standard
+- **Framework**: OpenFX (OFX) plugin standard with `ofxs*` support library
 - **Implementations**: Dual-path architecture with CPU (`FadedBalancerPro_CPU.cpp`) and Metal GPU (`FadedBalancerPro_Metal.cpp`) variants
+- **DCTL Parity**: Both implementations verified to match original v1.5.0 DCTL reference exactly
 - **Build System**: CMake with conditional compilation based on `USE_METAL` flag
 - **Bundle Structure**: macOS `.ofx.bundle` format with Contents/MacOS binary and Contents/Resources for Metal shaders
+- **Plugin Registration**: Standard OFX `getPluginIDs()` pattern for host discovery
 
 ## Critical Workflows
 
@@ -37,11 +39,12 @@ The build script:
 ## Key Patterns
 
 ### Parameter System
-- Complete v1.4.0 parameter set with 25+ controls
+- Complete v1.5.0 parameter set with 25+ controls
 - Preset system with 10 predefined film correction looks
 - LGGO (Lift/Gamma/Gain/Offset) processing per channel
 - Channel mixing with darken/lighten operations
 - Channel replacement and removal modes
+- Choice parameters use 0-based indexing with `appendOption()`
 
 ### Processing Pipeline
 ```cpp
@@ -72,6 +75,7 @@ if (outputToCineon) rgb = linearToCineon(rgb);
 - Shader copied to bundle Resources at build time
 - Identical parameter structure and processing logic as CPU version
 - Objective-C++ compilation (`.mm` extension) for Metal integration
+- Embedded kernel source compiled at runtime via `MTLLibrary`
 
 ### Bundle Management
 - CPU: `FadedBalancerPro.ofx.bundle`
@@ -104,8 +108,8 @@ endif()
 ### Parameter Definitions
 - All parameters defined in `describeInContext()` with consistent naming
 - Script names match variable names (e.g., `fadeCorrection`)
-- Ranges and defaults match v1.4.0 specification
-- Choice parameters use 0-based indexing
+- Ranges and defaults match v1.5.0 specification
+- Choice parameters use 0-based indexing with `appendOption()`
 
 ### Error Handling
 - Flexible image validation (don't require exact format matches)

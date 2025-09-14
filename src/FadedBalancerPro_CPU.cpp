@@ -102,10 +102,10 @@ void ImageScaler::applyLGGO(float& r, float& g, float& b,
     r += offsetR; g += offsetG; b += offsetB;
     // Apply shadows
     r += shadowsR; g += shadowsG; b += shadowsB;
-    // Apply midtones (gamma)
-    r = safe_pow(r, 1.0f / std::max(midtonesR, 1e-6f));
-    g = safe_pow(g, 1.0f / std::max(midtonesG, 1e-6f));
-    b = safe_pow(b, 1.0f / std::max(midtonesB, 1e-6f));
+    // Apply midtones (gamma) - exact DCTL match (no additional clamping)
+    r = safe_pow(r, 1.0f / midtonesR);
+    g = safe_pow(g, 1.0f / midtonesG);
+    b = safe_pow(b, 1.0f / midtonesB);
     // Apply highlights (gain)
     r *= highlightsR; g *= highlightsG; b *= highlightsB;
 }
@@ -115,21 +115,26 @@ void ImageScaler::applyFadeCorrection(float& r, float& g, float& b, float fadeCo
         float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
         // Smooth contrast curve (ease-in/out)
         float contrastedLuma = luma * luma * (3.0f - 2.0f * luma);
-        float finalLuma = luma + (contrastedLuma - luma) * fadeCorrection;
-        
-        // Saturation: scale chroma
+        float finalLuma = luma + (contrastedLuma - luma) * fadeCorrection; // Linear interpolation
+
+        // Saturation: scale chroma with proper linear interpolation matching DCTL
         float satScale = 1.0f + fadeCorrection;
         float newR = luma + (r - luma) * satScale;
         float newG = luma + (g - luma) * satScale;
         float newB = luma + (b - luma) * satScale;
-        
-        // Preserve luminance 
-        float newLuma = newR * 0.2126f + newG * 0.7152f + newB * 0.0722f;
+
+        // Apply saturation with linear interpolation (matching DCTL _mix behavior)
+        r = r + (newR - r) * fadeCorrection;
+        g = g + (newG - g) * fadeCorrection;
+        b = b + (newB - b) * fadeCorrection;
+
+        // Preserve luminance
+        float newLuma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
         if (newLuma > 1e-9f) {
             float lumaScale = finalLuma / newLuma;
-            r = newR * lumaScale;
-            g = newG * lumaScale;
-            b = newB * lumaScale;
+            r *= lumaScale;
+            g *= lumaScale;
+            b *= lumaScale;
         }
     }
 }
@@ -203,17 +208,17 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                     if (_preset == 1) { // Red Compress Mid
                         p_globalOffset = 0.090f; p_globalHighlights = 0.920f;
                         p_redMidtones = 0.437f; p_redHighlights = 1.426f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 2) { // Balanced Aggregate
                         p_globalOffset = 0.035f;
                         p_redMidtones = 0.325f; p_redHighlights = 1.269f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 3) { // Red Compress Hi Lift
                         p_globalOffset = 0.043f; p_globalHighlights = 1.112f;
                         p_redMidtones = 0.212f; p_redHighlights = 1.269f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 4) { // Red Comp Blue Tweak
                         p_globalHighlights = 1.089f;
@@ -224,13 +229,13 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                         p_globalOffset = 0.074f; p_globalHighlights = 0.887f;
                         p_redOffset = -0.229f; p_redShadows = -0.500f; p_redMidtones = 1.471f; p_redHighlights = 3.000f;
                         p_greenHighlights = 0.954f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 6) { // Mild Corrective
                         p_globalOffset = 0.097f; p_globalHighlights = 0.842f;
-                        p_redMidtones = 0.325f;
+                        p_redMidtones = 0.325f; p_redHighlights = 1.000f;
                         p_blueHighlights = 1.067f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 7) { // Neutral Red Mid Tweak
                         p_globalOffset = -0.043f;
@@ -239,18 +244,18 @@ void ImageScaler::multiThreadProcessImages(OfxRectI p_ProcWindow)
                     else if (_preset == 8) { // Strong Red Compress
                         p_globalOffset = 0.120f; p_globalHighlights = 0.864f;
                         p_redShadows = 0.004f; p_redMidtones = 0.235f; p_redHighlights = 1.426f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 9) { // Neg Offset Blue Cut
                         p_globalOffset = -0.167f; p_globalHighlights = 1.067f;
                         p_redMidtones = 0.235f; p_redHighlights = 1.629f;
                         p_blueShadows = -0.260f; p_blueHighlights = 1.179f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     else if (_preset == 10) { // Highlight Lift Blue Shadow
                         p_globalOffset = 0.035f; p_globalHighlights = 1.200f;
                         p_blueShadows = -0.080f; p_blueHighlights = 1.060f;
-                        p_blueDarkenWith = 1; // BDW_GREEN
+                        p_blueDarkenWith = 2; // BDW_GREEN
                     }
                     
                     // Apply preset transformations
