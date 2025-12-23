@@ -12,18 +12,70 @@ endif()
 # OpenFX headers
 set(OFX_INCLUDE "${CMAKE_SOURCE_DIR}/include")
 
-# CLEAN BUILD: Choose implementation
-# Option 1: Full-featured CPU processing (COMPLETE v1.4.0 DCTL implementation)
-# set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
-# set(USE_METAL OFF)
-
-# Option 2: Metal GPU acceleration with COMPLETE features (v1.4.0 implementation)
-set(SOURCE_FILE "src/FadedBalancerPro_Metal.cpp")
+# Build Configuration - Explicitly set defaults
+set(USE_CUDA OFF CACHE BOOL "Build CUDA version")
 set(USE_METAL ON)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
 
-# Option 3: Basic Metal test (simple gain only)
-# set(SOURCE_FILE "src/FadedBalancerPro_Metal_Test.cpp")
-# set(USE_METAL ON)
+# Logging Configuration
+# Set to ON for development (default), OFF for release builds
+# Users can still enable/disable via OFX_PLUGIN_LOGFILE and OFX_PLUGIN_DISABLE_LOG env vars
+option(ENABLE_LOGGING_BY_DEFAULT "Enable logging by default (ON for dev, OFF for release)" ON)
+if(ENABLE_LOGGING_BY_DEFAULT)
+  add_definitions(-DENABLE_LOGGING_BY_DEFAULT=1)
+  message(STATUS "Logging: ENABLED by default (development mode)")
+else()
+  add_definitions(-DENABLE_LOGGING_BY_DEFAULT=0)
+  message(STATUS "Logging: DISABLED by default (release mode)")
+endif()
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+set(USE_CUDA OFF)
+
+if(USE_CUDA)
+  message(STATUS "Build Mode: CUDA GPU Acceleration")
+  set(SOURCE_FILE "src/FadedBalancerPro_CUDA.cpp")
+  
+  enable_language(CUDA)
+  set(CMAKE_CUDA_ARCHITECTURES "50;60;70;75;80;86;89" CACHE STRING "CUDA architectures")
+  find_package(CUDAToolkit REQUIRED)
+  
+  # Add CUDA kernel
+  list(APPEND SOURCE_FILE "src/FadedBalancerCUDA.cu")
+  
+elseif(USE_METAL)
+  message(STATUS "Build Mode: Metal GPU Acceleration")
+  set(SOURCE_FILE "src/FadedBalancerPro_Metal.cpp")
+  
+else()
+  message(STATUS "Build Mode: CPU Reference")
+  set(SOURCE_FILE "src/FadedBalancerPro_CPU.cpp")
+endif()
 
 add_library(FadedBalancerPro MODULE
   ${SOURCE_FILE}
@@ -37,6 +89,13 @@ add_library(FadedBalancerPro MODULE
   lib/ofxsPropertyValidation.cpp)
 
 target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
+
+if(USE_CUDA)
+  target_link_libraries(FadedBalancerPro PRIVATE CUDA::cudart)
+  set_target_properties(FadedBalancerPro PROPERTIES
+    CUDA_SEPARABLE_COMPILATION ON
+    CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+endif()
 
 # Reduce symbol visibility by default
 if (MSVC)
@@ -106,4 +165,42 @@ if(APPLE)
   add_custom_command(TARGET FadedBalancerPro POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BUNDLE_CONTENTS_DIR}"
     VERBATIM)
+
+elseif(WIN32)
+  if(USE_CUDA)
+    set(BUNDLE_NAME "FadedBalancerProCUDA.ofx.bundle")
+    set(PLUGIN_BINARY_NAME "FadedBalancerProCUDA.ofx")
+  else()
+    set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
+    set(PLUGIN_BINARY_NAME "FadedBalancerPro.ofx")
+  endif()
+
+  set(BUNDLE_ROOT "${CMAKE_BINARY_DIR}/${BUNDLE_NAME}")
+  set(BUNDLE_WIN64_DIR "${BUNDLE_ROOT}/Contents/Win64")
+  
+  set_target_properties(FadedBalancerPro PROPERTIES
+    OUTPUT_NAME ${PLUGIN_BINARY_NAME}
+    PREFIX ""
+    SUFFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${BUNDLE_WIN64_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${BUNDLE_WIN64_DIR}")
+
+elseif(UNIX AND NOT APPLE)
+  # Linux bundle structure
+  if(USE_CUDA)
+    set(BUNDLE_NAME "FadedBalancerProCUDA.ofx.bundle")
+    set(PLUGIN_BINARY_NAME "FadedBalancerProCUDA.ofx")
+  else()
+    set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
+    set(PLUGIN_BINARY_NAME "FadedBalancerPro.ofx")
+  endif()
+
+  set(BUNDLE_ROOT "${CMAKE_BINARY_DIR}/${BUNDLE_NAME}")
+  set(BUNDLE_LINUX_DIR "${BUNDLE_ROOT}/Contents/Linux-x86-64")
+  
+  set_target_properties(FadedBalancerPro PROPERTIES
+    OUTPUT_NAME ${PLUGIN_BINARY_NAME}
+    PREFIX ""
+    SUFFIX ".ofx"
+    LIBRARY_OUTPUT_DIRECTORY "${BUNDLE_LINUX_DIR}")
 endif()
