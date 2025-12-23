@@ -44,6 +44,7 @@ The log file is written to using printf style functions, rather than via c++ ios
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 //#define DEBUG // Uncomment to enable debug log
@@ -73,12 +74,43 @@ namespace OFX {
     /** @brief Opens the log file, returns whether this was sucessful or not. */
     bool open(void)
     {
-#ifdef DEBUG
+      // During development, logging is enabled by default
+      // For releases, set ENABLE_LOGGING_BY_DEFAULT=0 or uncomment the #define below
+      // Users can always override via OFX_PLUGIN_LOGFILE environment variable
+      
+      // Set to 0 for release builds, 1 for development (default)
+      #ifndef ENABLE_LOGGING_BY_DEFAULT
+      #define ENABLE_LOGGING_BY_DEFAULT 1
+      #endif
+      
       if(!gLogFP) {
-        gLogFP = fopen(gLogFileName.c_str(), "w");
-        return gLogFP != 0;
+        // Check if explicitly disabled via environment variable
+        const char* disableLog = getenv("OFX_PLUGIN_DISABLE_LOG");
+        if(disableLog && (strcmp(disableLog, "1") == 0 || strcmp(disableLog, "true") == 0)) {
+          return false; // Explicitly disabled
+        }
+        
+        // Check if log file environment variable is set (user override)
+        const char* logFileEnv = getenv(kLogFileEnvVar);
+        bool shouldLog = false;
+        
+        if(logFileEnv) {
+          // User explicitly set log file, always enable
+          shouldLog = true;
+        } else if(ENABLE_LOGGING_BY_DEFAULT == 1) {
+          // Development mode: logging enabled by default
+          shouldLog = true;
+        }
+        
+        if(shouldLog) {
+          gLogFP = fopen(gLogFileName.c_str(), "a"); // Append mode so we don't overwrite
+          if(gLogFP) {
+            fprintf(gLogFP, "\n=== Log session started ===\n");
+            fflush(gLogFP);
+          }
+          return gLogFP != 0;
+        }
       }
-#endif
       return gLogFP != 0;
     }
 
