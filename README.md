@@ -1,19 +1,65 @@
 # Faded Balancer PRO
 
-![Version](https://img.shields.io/badge/version-v1.5.0%20Metal%20✅-green)
-![Status](https://img.shields.io/badge/status-Metal%20%26%20DCTL%20Parity%20✅-brightgreen)
-![Branch](https://img.shields.io/badge/builds-CPU%20%7C%20Metal-blue)
+![Version](https://img.shields.io/badge/version-v1.6.0-green)
+![Status](https://img.shields.io/badge/status-DCTL%20Parity%20✅-brightgreen)
+![Branch](https://img.shields.io/badge/builds-CPU%20%7C%20Metal%20%7C%20CUDA-blue)
 
-A professional OFX plugin for balancing RGB channels and correcting faded film scans, with full Metal GPU acceleration and DCTL reference parity.
+The **professional-grade OFX plugin** for balancing RGB channels and correcting faded film scans, with custom preset support, multi-platform compatibility, and full Metal/CUDA GPU acceleration.
+
+## What is FadedBalancer Pro?
+
+**The professional edition of Faded Balancer with enhanced features for film restoration workflows.**
+
+Faded Balancer Pro is a professional film restoration tool for correcting chromogenic dye fading in scanned film, with advanced features beyond the standard [DCTL version](https://github.com/fabiocolor/Faded-Balancer-DCTL).
+
+Most color motion picture film uses a chromogenic process (like Kodak's Eastman Color from 1950) where three dyes—cyan, magenta, and yellow—create the image. Over time, these organic dyes chemically break down at different rates. The cyan and yellow dyes deteriorate significantly faster than magenta, causing a characteristic **red or magenta cast** known as "pink fade." This is the single most common type of color degradation in archival film from the 1950s-1980s.
+
+![Faded Film Example](assets/examples/before/captain_before.png)
+*Typical faded film with magenta cast caused by cyan dye failure*
+
+### Pro Features
+
+**What makes this the Pro edition:**
+- 💾 **Custom Preset System** - Save and share your own correction presets as JSON files
+- 🖥️ **Multi-Platform Support** - Works in DaVinci Resolve, Natron, Nuke, and other OFX hosts
+- ⚡ **Dedicated GPU Acceleration** - Metal (macOS) and CUDA (Windows/Linux) implementations
+- 🔮 **Future-Ready** - More pro features planned (batch processing, preset marketplace, etc.)
+
+**Core Capabilities** (shared with standard version):
+- **10 film-stock specific presets** for instant correction
+- **Per-channel LGGO controls** (Lift, Gamma, Gain, Offset) for precise adjustments
+- **Advanced channel mixing** to recover lost detail using surviving channels
+- **Full DCTL parity** - Identical processing algorithm and results
+
+**Perfect for:**
+- Film archivists restoring faded prints
+- Colorists working with vintage scans
+- Post houses processing legacy footage
+- Students and educators studying film restoration
+
+[Learn more about the science of film fading →](docs/BACKGROUND_FILM_FADING.md)
 
 ## 🎉 Production-Ready Builds
 
-**FadedBalancerPro** ships in two variants, both production-ready and **fully equivalent to DCTL reference**:
+**FadedBalancerPro** ships in three variants, all production-ready and **fully equivalent to DCTL reference**:
 - **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation
-- **Metal GPU**: `FadedBalancerProMetal.ofx` - Hardware-accelerated Metal implementation
-- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - Hardware-accelerated CUDA implementation
+- **Metal GPU**: `FadedBalancerProMetal.ofx` - Hardware-accelerated Metal implementation (macOS)
+- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - Hardware-accelerated CUDA implementation (Windows/Linux)
 
-**✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal, CUDA, and DCTL reference implementations.
+**✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal, CUDA, and [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL) implementations.
+
+### Pro vs Standard - Which Should I Use?
+
+| Feature | **Faded Balancer PRO** (OFX - this repo) | Faded Balancer (DCTL) |
+|---------|----------------------|-------------|
+| **Platform Support** | ✅ DaVinci Resolve, Natron, Nuke, other OFX hosts | DaVinci Resolve only |
+| **Custom Presets** | ✅ Save/load custom presets as JSON files | Built-in presets only |
+| **GPU Acceleration** | ✅ Metal (macOS), CUDA (Windows/Linux), CPU fallback | Resolve's GPU pipeline |
+| **Processing Core** | Identical LGGO algorithm and preset values | Identical LGGO algorithm and preset values |
+| **Future Features** | Enhanced pro features planned | Standard feature set |
+| **Best For** | Professional workflows, custom preset libraries, multi-platform | Quick installation, Resolve-only users |
+
+**Recommendation:** Choose **Faded Balancer PRO** (this OFX plugin) for professional workflows requiring custom presets, multi-platform support, and upcoming pro features. Both versions produce identical image quality with the same 10 built-in presets.
 
 ## 🎯 DCTL Reference Parity
 
@@ -23,7 +69,21 @@ This OFX plugin maintains **full mathematical parity** with the original DCTL re
 - **Cross-Platform**: CPU, Metal, and CUDA implementations produce identical output
 - **Future-Proof**: Custom preset system designed for seamless DCTL compatibility
 
-## Quick Start
+## Quick Start (60 Seconds)
+
+**New to FadedBalancer?** Get productive in under a minute:
+
+1. **Apply the plugin** to your faded film clip in DaVinci Resolve (or your OFX host)
+2. **Select a preset** from the dropdown (try "Balanced Aggregate" for moderate fading)
+3. **Toggle Channel Preview** to diagnose which RGB channel is most degraded
+4. **Adjust Fade Correction** slider (0.0-1.0) to control overall correction intensity
+5. **Fine-tune** individual channel parameters if needed
+
+**Want a guided tutorial?** See [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md) for a complete walkthrough with screenshots and examples.
+
+---
+
+## Build & Installation
 
 ### Build Requirements
 - CMake 3.18+ 
@@ -73,21 +133,26 @@ Identified in host as:
 
 ## 🎨 Preset System
 
-FadedBalancer Pro includes a streamlined preset workflow for quick color correction and custom preset management.
+Faded Balancer Pro includes a streamlined preset workflow for quick color correction and custom preset management.
 
 ### Built-in Presets
 
-10 professional film stock correction presets are included:
-1. Red Compress Mid
-2. Balanced Aggregate
-3. Red Compress Hi Lift
-4. Red Comp Blue Tweak
-5. Heavy Red Crush
-6. Mild Corrective
-7. Neutral Red Mid Tweak
-8. Strong Red Compress
-9. Neg Offset Blue Cut
-10. Highlight Lift Blue Shadow
+10 professional film stock correction presets are included, each targeting specific fading patterns:
+
+| Preset | Use Case | Best For |
+|--------|----------|----------|
+| **Mild Corrective** | Gentle correction for slightly faded prints | Minor fading, well-preserved footage |
+| **Balanced Aggregate** | Generalized moderate fade with magenta cast | Most common fading scenario (versatile) |
+| **Red Compress Mid** | Red channel dominance in midtones only | Moderate red cast, highlights OK |
+| **Red Compress Hi Lift** | Clipped red highlights + shadow recovery | Severe red fading with washed highlights |
+| **Red Comp Blue Tweak** | Nuanced magenta cast correction | Magenta cast with subtle blue adjustment |
+| **Heavy Red Crush** | Extreme red channel dominance | Severe magenta/red fading (use cautiously) |
+| **Neutral Red Mid Tweak** | Minor red imbalances | Nearly good footage, needs slight tweak |
+| **Strong Red Compress** | Dominant or clipped red channel | Heavy red compression needed |
+| **Neg Offset Blue Cut** | Blue/cyan cast in shadows | Negative scans, overall lift needed |
+| **Highlight Lift Blue Shadow** | Yellow/green cast correction | Washed highlights + blue shadows |
+
+**See [Preset Guide](docs/PRESET_GUIDE.md)** for detailed technical breakdowns, before/after examples, and parameter values for each preset.
 
 ### Using Presets
 
@@ -119,3 +184,44 @@ Custom presets are saved as JSON files in:
 ✅ **Values always visible** - See exactly what each preset does to your parameters
 ✅ **Build on presets** - Start with a preset, adjust, and save as a new custom preset
 ✅ **Simple sharing** - Just copy/paste JSON files to share with colleagues
+
+---
+
+## 📚 Documentation
+
+- **[Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)** - Get productive in 5-10 minutes
+- **[Preset Guide](docs/PRESET_GUIDE.md)** - Understanding the 10 built-in presets with examples
+- **[FAQ](docs/FAQ.md)** - Frequently asked questions and Pro feature explanations
+- **[Parameter Reference](docs/PARAMETER_REFERENCE.md)** - Complete control documentation (40+ parameters)
+- **[Background: Film Fading](docs/BACKGROUND_FILM_FADING.md)** - The science behind chromogenic dye degradation
+- **[Advanced Workflows](docs/WORKFLOWS.md)** - Film restoration techniques and best practices
+- **[Troubleshooting](docs/TROUBLESHOOTING.md)** - Common issues and solutions
+
+---
+
+## ⚡ Performance
+
+**Which variant should I use?**
+
+| Variant | Performance @ 4K | Best For |
+|---------|------------------|----------|
+| **CUDA** | ~40-80 fps | Windows/Linux with NVIDIA GPU (RTX 3060+) |
+| **Metal** | ~30-60 fps | macOS with Apple Silicon (M1/M2/M3) or AMD GPU |
+| **CPU** | ~5-15 fps | Universal fallback, any platform |
+
+**Recommendation:** Use GPU variants (Metal or CUDA) for interactive grading. CPU variant is suitable for final rendering when GPU acceleration isn't available.
+
+**Host Application Support:**
+- ✅ DaVinci Resolve 18+ (Primary target, fully tested)
+- ✅ Natron 2.3+
+- ✅ Nuke 13+ (OFX support required)
+
+---
+
+## Support & Contributing
+
+**Found an issue?** Report it on [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
+**Questions?** See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) or start a discussion
+
+**Contact:** info@fabiocolor.com
+**More tools:** [fabiocolor.com](https://fabiocolor.com)
