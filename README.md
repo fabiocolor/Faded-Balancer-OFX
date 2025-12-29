@@ -45,7 +45,7 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 **FadedBalancerPro** ships in four variants, all **fully equivalent to DCTL v1.6.0**:
 - **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation (All platforms)
 - **Metal GPU**: `FadedBalancerProMetal.ofx` - Apple Silicon & Intel Macs with Metal support
-- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - NVIDIA GPUs (Windows/Linux) - *Candidate Release*
+- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - NVIDIA GPUs (Windows/Linux) - **Production Ready**
 - **OpenCL GPU**: `FadedBalancerProOpenCL.ofx` - Intel/AMD GPUs, Intel Macs (All platforms) - *Coming Soon*
 
 **✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal, CUDA, and [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL) implementations.
