@@ -86,13 +86,13 @@ cd ..
 
 The CUDA implementation follows the same architecture as the Metal GPU version:
 
-1. **Host Code**: [src/FadedBalancerPro_CUDA.cpp](src/FadedBalancerPro_CUDA.cpp)
+1. **Host Code**: [src/FadedBalancerPro_CUDA.cpp](../../src/FadedBalancerPro_CUDA.cpp)
    - OFX plugin interface
    - Parameter definitions (25+ controls)
    - GPU memory management
    - Stream synchronization
 
-2. **Device Code**: [src/FadedBalancerCUDA.cu](src/FadedBalancerCUDA.cu)
+2. **Device Code**: [src/FadedBalancerCUDA.cu](../../src/FadedBalancerCUDA.cu)
    - CUDA kernels
    - Device functions matching v1.5.0 DCTL spec
    - Processing pipeline implementation
@@ -196,5 +196,5 @@ compare -metric PSNR cpu_output.exr cuda_output.exr diff.png
 
 For issues or questions:
 - Check [CUDA_IMPLEMENTATION_PLAN.md](CUDA_IMPLEMENTATION_PLAN.md) for detailed architecture
-- Review [README.md](README.md) for general plugin information
+- Review [README.md](../../README.md) for general plugin information
 - Verify against v1.5.0 DCTL reference implementation

@@ -876,9 +876,9 @@ void ImageScaler::setFilmParams(
 class FadedBalancerPlugin : public OFX::ImageEffect {
 public:
   explicit FadedBalancerPlugin(OfxImageEffectHandle p_Handle);
-  virtual void render(const OFX::RenderArguments &p_Args);
+  virtual void render(const OFX::RenderArguments &p_Args) override;
   virtual bool isIdentity(const OFX::IsIdentityArguments &p_Args,
-                          OFX::Clip *&p_IdentityClip, double &p_IdentityTime);
+                          OFX::Clip *&p_IdentityClip, double &p_IdentityTime) override;
   void setupAndProcess(ImageScaler &p_ImageScaler,
                        const OFX::RenderArguments &p_Args);
 
