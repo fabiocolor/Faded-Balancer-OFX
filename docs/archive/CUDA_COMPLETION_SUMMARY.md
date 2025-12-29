@@ -7,22 +7,22 @@ The CUDA GPU implementation of Faded Balancer Pro is now fully implemented and r
 ## What Was Completed
 
 ### 1. Core Implementation Files
-- ✅ **[src/FadedBalancerPro_CUDA.cpp](src/FadedBalancerPro_CUDA.cpp)** - Host code with OFX interface (954 lines)
-- ✅ **[src/FadedBalancerCUDA.cu](src/FadedBalancerCUDA.cu)** - CUDA kernel implementation (488 lines)
+- ✅ **[src/FadedBalancerPro_CUDA.cpp](../../src/FadedBalancerPro_CUDA.cpp)** - Host code with OFX interface (954 lines)
+- ✅ **[src/FadedBalancerCUDA.cu](../../src/FadedBalancerCUDA.cu)** - CUDA kernel implementation (488 lines)
 
 ### 2. Build System Updates
-- ✅ **[CMakeLists.txt](CMakeLists.txt)** - Added CUDA build configuration
+- ✅ **[CMakeLists.txt](../../CMakeLists.txt)** - Added CUDA build configuration
   - `USE_CUDA` option (defaults to OFF)
   - CUDA toolkit detection
   - Multi-architecture support (SM 5.0 to 8.9)
   - Linux/Windows bundle structure
 
-- ✅ **[build_and_test.sh](build_and_test.sh)** - Updated for CUDA and Linux
+- ✅ **[build_and_test.sh](../../build_and_test.sh)** - Updated for CUDA and Linux
   - Added `--cuda` option
   - Linux OFX plugin path support
   - Cross-platform installation logic
 
-- ✅ **[build_cuda.sh](build_cuda.sh)** - New Linux-specific CUDA build script
+- ✅ **[build_cuda.sh](../../build_cuda.sh)** - New Linux-specific CUDA build script
   - Quick CUDA-only builds
   - Automatic CUDA toolkit detection
   - User-friendly error messages
@@ -200,7 +200,7 @@ Faded-Balancer-OFX/
 
 ## Support & Resources
 
-- **Main Documentation**: [README.md](README.md)
+- **Main Documentation**: [README.md](../../README.md)
 - **Quick Start**: [CUDA_QUICKSTART.md](CUDA_QUICKSTART.md)
 - **Architecture**: [CUDA_IMPLEMENTATION_PLAN.md](CUDA_IMPLEMENTATION_PLAN.md)
 - **v1.5.0 Reference**: Original DCTL implementation

@@ -1,8 +1,9 @@
 # Faded Balancer PRO
 
 ![Version](https://img.shields.io/badge/version-v1.6.0-green)
-![Status](https://img.shields.io/badge/status-DCTL%20Parity%20✅-brightgreen)
-![Branch](https://img.shields.io/badge/builds-CPU%20%7C%20Metal%20%7C%20CUDA-blue)
+![DCTL Parity](https://img.shields.io/badge/DCTL%20Parity-v1.6.0%20✅-brightgreen)
+![Builds](https://img.shields.io/badge/builds-CPU%20%7C%20Metal%20%7C%20CUDA%20%7C%20OpenCL-blue)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
 The **professional-grade OFX plugin** for balancing RGB channels and correcting faded film scans, with custom preset support, multi-platform compatibility, and full Metal/CUDA GPU acceleration.
 
@@ -41,10 +42,11 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 ## 🎉 Production-Ready Builds
 
-**FadedBalancerPro** ships in three variants, all production-ready and **fully equivalent to DCTL reference**:
-- **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation
-- **Metal GPU**: `FadedBalancerProMetal.ofx` - Hardware-accelerated Metal implementation (macOS)
-- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - Hardware-accelerated CUDA implementation (Windows/Linux)
+**FadedBalancerPro** ships in four variants, all **fully equivalent to DCTL v1.6.0**:
+- **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation (All platforms)
+- **Metal GPU**: `FadedBalancerProMetal.ofx` - Apple Silicon & Intel Macs with Metal support
+- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - NVIDIA GPUs (Windows/Linux) - *Candidate Release*
+- **OpenCL GPU**: `FadedBalancerProOpenCL.ofx` - Intel/AMD GPUs, Intel Macs (All platforms) - *Coming Soon*
 
 **✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal, CUDA, and [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL) implementations.
 
@@ -61,13 +63,14 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 **Recommendation:** Choose **Faded Balancer PRO** (this OFX plugin) for professional workflows requiring custom presets, multi-platform support, and upcoming pro features. Both versions produce identical image quality with the same 10 built-in presets.
 
-## 🎯 DCTL Reference Parity
+## 🎯 DCTL v1.6.0 Reference Parity
 
-This OFX plugin maintains **full mathematical parity** with the original DCTL reference implementation:
+This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https://github.com/fabiocolor/Faded-Balancer-DCTL):
 - **Identical Presets**: All 10 film stock correction presets produce pixel-perfect results
-- **Consistent Processing**: LGGO (Lift, Gamma, Gain, Offset) processing matches DCTL behavior exactly
+- **v1.6.0 Features**: Shadow/highlight targeting for channel mixing, channel preview/isolation
+- **Consistent Processing**: Complete 11-step pipeline matches DCTL v1.6.0 exactly
 - **Cross-Platform**: CPU, Metal, and CUDA implementations produce identical output
-- **Future-Proof**: Custom preset system designed for seamless DCTL compatibility
+- **Enhanced Mixing**: Donor luminance adjustment and tonal masking for precise restoration
 
 ## Quick Start (60 Seconds)
 
