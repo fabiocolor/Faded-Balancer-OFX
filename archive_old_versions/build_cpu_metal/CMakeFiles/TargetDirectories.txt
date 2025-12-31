@@ -1,0 +1,3 @@
+/Users/fabiobedoya/Library/CloudStorage/OneDrive-Personal/Faded-Balancer-OFX/build/CMakeFiles/FadedBalancerPro.dir
+/Users/fabiobedoya/Library/CloudStorage/OneDrive-Personal/Faded-Balancer-OFX/build/CMakeFiles/edit_cache.dir
+/Users/fabiobedoya/Library/CloudStorage/OneDrive-Personal/Faded-Balancer-OFX/build/CMakeFiles/rebuild_cache.dir
