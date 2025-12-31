@@ -4,6 +4,9 @@
 # Build artifacts
 /build/
 /build_macOS/
+/build_unified/
+/build_cuda/
+/build_opencl/
 
 # Editor/IDE
 .vscode/

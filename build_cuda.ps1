@@ -50,31 +50,30 @@ catch {
     Write-Error "Compilation failed."
 }
 
+# Fix bundle structure (VS puts binary in Release subdirectory)
+Write-Host "Fixing bundle structure..." -ForegroundColor Yellow
+$BUNDLE_NAME = "FadedBalancerProCUDA.ofx.bundle"
+$BUNDLE_PATH = "$BUILD_DIR/$BUNDLE_NAME"
+$WIN64_PATH = "$BUNDLE_PATH/Contents/Win64"
+
+if (Test-Path "$WIN64_PATH/Release/FadedBalancerProCUDA.ofx") {
+    Write-Host "  Moving binary from Release subdirectory..."
+    Copy-Item -Path "$WIN64_PATH/Release/FadedBalancerProCUDA.ofx" -Destination "$WIN64_PATH/FadedBalancerProCUDA.ofx" -Force
+    Write-Host "  ✓ Bundle structure fixed"
+}
+
 # Install
 Write-Host "Installing plugin..." -ForegroundColor Yellow
-$BUNDLE_NAME = "FadedBalancerProCUDA.ofx.bundle"
-
-if (-not (Test-Path "$BUILD_DIR/$BUNDLE_NAME")) {
-    # Try looking in Release folder if VS generator put it there? 
-    # Actually CMakeLists.txt defines bundle output structure.
-    # But usually VS puts binaries in Release/. 
-    # Our CMakeLists.txt might need adjustment for VS multi-config generators regarding OUTPUT_DIRECTORY.
-    # It sets LIBRARY_OUTPUT_DIRECTORY "${BUNDLE_WIN64_DIR}".
-    # Let's see where it ends up.
-    Write-Warning "Bundle not found in root of build dir. Checking likely locations..."
-}
 
 # Create target directory
 if (-not (Test-Path $INSTALL_DIR)) {
-    # Check if we have admin rights to create it?
-    # Usually requires admin.
     Write-Host "Target directory '$INSTALL_DIR' does not exist. Attempting to create (admin required)..."
     New-Item -Path $INSTALL_DIR -ItemType Directory -Force
 }
 
 # Copy
 try {
-    Copy-Item -Path "$BUILD_DIR/$BUNDLE_NAME" -Destination $INSTALL_DIR -Recurse -Force
+    Copy-Item -Path "$BUNDLE_PATH" -Destination $INSTALL_DIR -Recurse -Force
     Write-Host "✅ Successfully installed to: $INSTALL_DIR\$BUNDLE_NAME" -ForegroundColor Green
 }
 catch {

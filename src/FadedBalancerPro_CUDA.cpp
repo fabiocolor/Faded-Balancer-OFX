@@ -36,12 +36,12 @@
 // OpenFX GPU support
 #include "ofxGPURender.h"
 
-#define kPluginName "FadedBalancerPro CUDA"
+#define kPluginName "FadedBalancerPro"
 #define kPluginGrouping "FabioColor"
 #define kPluginDescription                                                     \
   "Professional film restoration for chromogenic dye fading correction - "     \
-  "CUDA GPU accelerated"
-#define kPluginIdentifier "com.fabiocolor.FadedBalancerCUDA"
+  "CUDA GPU accelerated (falls back to CPU if unavailable)"
+#define kPluginIdentifier "com.fabiocolor.FadedBalancer"
 #define kPluginVersionMajor 1
 #define kPluginVersionMinor 6
 

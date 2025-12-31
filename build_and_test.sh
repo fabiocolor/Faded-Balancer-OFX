@@ -63,10 +63,13 @@ build_version() {
     # Use `sed` to replace `set(USE_METAL ...)` with `set(USE_METAL ...)\nset(USE_CUDA $use_cuda)`.
     # This ensures it's always set.
     
+    local use_opencl="$5"
+
     sed -i.bak \
         -e "s|^set(SOURCE_FILE .*)|set(SOURCE_FILE \"$source_file\")|" \
         -e "s|^set(USE_METAL .*)|set(USE_METAL $use_metal)\\
-set(USE_CUDA $use_cuda)|" \
+set(USE_CUDA $use_cuda)\\
+set(USE_OPENCL $use_opencl)|" \
         CMakeLists.txt
     
     # Clean build
@@ -131,6 +134,7 @@ run_tests() {
 BUILD_CPU=false
 BUILD_GPU=false
 BUILD_CUDA=false
+BUILD_OPENCL=false
 BUILD_BOTH=false
 TEST_TYPE="basic"
 SKIP_TESTS=false
@@ -147,6 +151,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --cuda)
             BUILD_CUDA=true
+            shift
+            ;;
+        --opencl)
+            BUILD_OPENCL=true
             shift
             ;;
         --both)
@@ -170,6 +178,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --cpu          Build CPU version only"
             echo "  --gpu          Build GPU (Metal) version"
             echo "  --cuda         Build CUDA version"
+            echo "  --opencl       Build OpenCL version"
             echo "  --both         Build CPU and Metal versions (default)"
             echo ""
             echo "Tests:"
@@ -179,6 +188,7 @@ while [[ $# -gt 0 ]]; do
             echo "  $0            # Build CPU + Metal"
             echo "  $0 --cpu      # Build CPU only"
             echo "  $0 --cuda     # Build CUDA only"
+            echo "  $0 --opencl   # Build OpenCL only"
             exit 0
             ;;
         *)
@@ -190,7 +200,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Default to building both (CPU+Metal) if no specific build option given
-if [[ "$BUILD_CPU" == false && "$BUILD_GPU" == false && "$BUILD_CUDA" == false && "$BUILD_BOTH" == false ]]; then
+if [[ "$BUILD_CPU" == false && "$BUILD_GPU" == false && "$BUILD_CUDA" == false && "$BUILD_OPENCL" == false && "$BUILD_BOTH" == false ]]; then
     BUILD_BOTH=true
 fi
 
@@ -199,16 +209,20 @@ mkdir -p build
 
 # Build requested versions
 if [[ "$BUILD_CPU" == true || "$BUILD_BOTH" == true ]]; then
-    build_version "CPU" "src/FadedBalancerPro_CPU.cpp" "OFF" "OFF"
+    build_version "CPU" "src/FadedBalancerPro_CPU.cpp" "OFF" "OFF" "OFF"
 fi
 
 if [[ "$BUILD_GPU" == true || "$BUILD_BOTH" == true ]]; then
     # Build the full Metal GPU implementation (production)
-    build_version "GPU (Metal)" "src/FadedBalancerPro_Metal.cpp" "ON" "OFF"
+    build_version "GPU (Metal)" "src/FadedBalancerPro_Metal.cpp" "ON" "OFF" "OFF"
 fi
 
 if [[ "$BUILD_CUDA" == true ]]; then
-    build_version "GPU (CUDA)" "src/FadedBalancerPro_CUDA.cpp" "OFF" "ON"
+    build_version "GPU (CUDA)" "src/FadedBalancerPro_CUDA.cpp" "OFF" "ON" "OFF"
+fi
+
+if [[ "$BUILD_OPENCL" == true ]]; then
+    build_version "GPU (OpenCL)" "src/FadedBalancerPro_OpenCL.cpp" "OFF" "OFF" "ON"
 fi
 
 # Run tests if requested
@@ -233,6 +247,9 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     if [[ "$BUILD_CUDA" == true ]]; then
         echo "  • CUDA Version: ~/Library/OFX/Plugins/FadedBalancerProCUDA.ofx.bundle"
     fi
+    if [[ "$BUILD_OPENCL" == true ]]; then
+        echo "  • OpenCL Version: ~/Library/OFX/Plugins/FadedBalancerProOpenCL.ofx.bundle"
+    fi
 else
     # Linux paths
     if [[ "$BUILD_CPU" == true || "$BUILD_BOTH" == true ]]; then
@@ -240,6 +257,9 @@ else
     fi
     if [[ "$BUILD_CUDA" == true ]]; then
         echo "  • CUDA Version: ~/.local/share/OFX/Plugins/FadedBalancerProCUDA.ofx.bundle"
+    fi
+    if [[ "$BUILD_OPENCL" == true ]]; then
+        echo "  • OpenCL Version: ~/.local/share/OFX/Plugins/FadedBalancerProOpenCL.ofx.bundle"
     fi
 fi
 echo ""
