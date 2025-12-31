@@ -42,13 +42,23 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 ## 🎉 Production-Ready Builds
 
-**FadedBalancerPro** ships in four variants, all **fully equivalent to DCTL v1.6.0**:
-- **CPU**: `FadedBalancerPro.ofx` - Reference CPU implementation (All platforms)
+**FadedBalancerPro** is available in multiple build variants, all **fully equivalent to DCTL v1.6.0**:
+
+### Recommended: Unified Multi-GPU Build ⭐
+- **Unified**: `FadedBalancerPro.ofx` - **Single plugin with automatic GPU detection**
+  - Automatically selects the best available backend: CUDA → Metal → OpenCL → CPU
+  - Works on all platforms with all GPU types
+  - **No need to choose** - the plugin picks the fastest option for your system
+  - See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for details
+
+### Standalone GPU Builds
+For specialized use cases, individual GPU backends are also available:
 - **Metal GPU**: `FadedBalancerProMetal.ofx` - Apple Silicon & Intel Macs with Metal support
 - **CUDA GPU**: `FadedBalancerProCUDA.ofx` - NVIDIA GPUs (Windows/Linux) - **Production Ready**
-- **OpenCL GPU**: `FadedBalancerProOpenCL.ofx` - Intel/AMD GPUs, Intel Macs (All platforms) - *Coming Soon*
+- **OpenCL GPU**: `FadedBalancerProOpenCL.ofx` - AMD/Intel GPUs (All platforms) - **Production Ready**
+- **CPU**: Reference CPU implementation (included in unified build)
 
-**✅ Verified Parity**: All presets and processing behavior are identical between CPU, Metal, CUDA, and [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL) implementations.
+**✅ Verified Parity**: All builds produce identical output with the same processing pipeline as the [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL).
 
 ### Pro vs Standard - Which Should I Use?
 
@@ -56,7 +66,7 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 |---------|----------------------|-------------|
 | **Platform Support** | ✅ DaVinci Resolve, Natron, Nuke, other OFX hosts | DaVinci Resolve only |
 | **Custom Presets** | ✅ Save/load custom presets as JSON files | Built-in presets only |
-| **GPU Acceleration** | ✅ Metal (macOS), CUDA (Windows/Linux), CPU fallback | Resolve's GPU pipeline |
+| **GPU Acceleration** | ✅ Metal (macOS), CUDA (NVIDIA), OpenCL (AMD/Intel), CPU fallback | Resolve's GPU pipeline |
 | **Processing Core** | Identical LGGO algorithm and preset values | Identical LGGO algorithm and preset values |
 | **Future Features** | Enhanced pro features planned | Standard feature set |
 | **Best For** | Professional workflows, custom preset libraries, multi-platform | Quick installation, Resolve-only users |
@@ -89,14 +99,44 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
 ## Build & Installation
 
 ### Build Requirements
-- CMake 3.18+ 
+- CMake 3.18+
 - A C++17 compatible compiler (MSVC, Clang, or GCC)
-- **CUDA**: NVIDIA CUDA Toolkit 11.0+ (for CUDA build)
+- **CUDA** (optional): NVIDIA CUDA Toolkit 11.0+ (for CUDA build)
+- **OpenCL** (optional): OpenCL SDK/drivers (for OpenCL build)
+  - AMD: AMD Adrenalin drivers
+  - Intel: Intel Graphics drivers
+  - NVIDIA: NVIDIA drivers (includes OpenCL support)
 
 > **Tip**: On Windows, you can run `.\install_deps.ps1` to automatically install CMake, CUDA, and Visual Studio Build Tools.
 
 ### Build
-Use the build script to compile CPU and GPU variants and install to your user OFX directory (`~/Library/OFX/Plugins` on macOS, Linux, or Windows):
+
+#### Recommended: Unified Build (All Platforms)
+Build a single plugin that automatically selects the best GPU backend:
+
+**macOS:**
+```bash
+./build_unified_macos.sh --clean --install
+./install_both_paths.sh  # Install to both user and system paths
+```
+
+**Windows:**
+```powershell
+.\build_unified.ps1
+```
+
+**Linux:**
+```bash
+mkdir build_unified && cd build_unified
+cmake .. -DUSE_UNIFIED=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build . -j$(nproc)
+cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
+```
+
+See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for complete unified build documentation.
+
+#### Alternative: Standalone GPU Builds
+For specialized use cases, you can build individual GPU variants:
 
 ```bash
 # Build all supported versions for your platform
@@ -105,17 +145,38 @@ bash ./build_and_test.sh --both
 # Build only CPU
 bash ./build_and_test.sh --cpu
 
-# Build only GPU (Metal)
+# Build only GPU (Metal - macOS)
 bash ./build_and_test.sh --gpu
 
-# Build only GPU (CUDA)
+# Build only GPU (CUDA - NVIDIA)
 bash ./build_and_test.sh --cuda
+
+# Build only GPU (OpenCL - AMD/Intel)
+bash ./build_and_test.sh --opencl
 ```
 
-### Windows Build (PowerShell)
-For a native Windows build experience (CUDA), use the provided PowerShell script:
+**Windows Build Scripts (PowerShell):**
 ```powershell
+# CUDA (NVIDIA GPUs)
 .\build_cuda.ps1
+
+# OpenCL (AMD/Intel GPUs)
+.\build_opencl.ps1
+
+# Unified (all GPUs)
+.\build_unified.ps1
+```
+
+**Linux/macOS Build Scripts:**
+```bash
+# OpenCL
+./build_opencl.sh
+
+# CUDA (Linux only)
+./build_cuda.sh
+
+# Unified (recommended)
+./build_unified_macos.sh  # macOS
 ```
 
 ### Installation
@@ -133,6 +194,7 @@ Identified in host as:
 - CPU: "FadedBalancerPro" (ID `com.fabiocolor.FadedBalancer`)
 - Metal: "FadedBalancerPro Metal" (ID `com.fabiocolor.FadedBalancerMetal`)
 - CUDA: "FadedBalancerPro CUDA" (ID `com.fabiocolor.FadedBalancerCUDA`)
+- OpenCL: "FadedBalancerPro OpenCL" (ID `com.fabiocolor.FadedBalancerOpenCL`)
 
 ## 🎨 Preset System
 
