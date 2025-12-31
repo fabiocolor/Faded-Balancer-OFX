@@ -2,7 +2,7 @@
 
 ![Version](https://img.shields.io/badge/version-v1.6.0-green)
 ![DCTL Parity](https://img.shields.io/badge/DCTL%20Parity-v1.6.0%20✅-brightgreen)
-![Builds](https://img.shields.io/badge/builds-CPU%20%7C%20Metal%20%7C%20CUDA%20%7C%20OpenCL-blue)
+![Builds](https://img.shields.io/badge/builds-Unified%20Multi--GPU-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 The **professional-grade OFX plugin** for balancing RGB channels and correcting faded film scans, with custom preset support, multi-platform compatibility, and full Metal/CUDA GPU acceleration.
@@ -40,25 +40,18 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 [Learn more about the science of film fading →](docs/BACKGROUND_FILM_FADING.md)
 
-## 🎉 Production-Ready Builds
+## 🎉 Production Build
 
-**FadedBalancerPro** is available in multiple build variants, all **fully equivalent to DCTL v1.6.0**:
+**FadedBalancerPro** is maintained as a single **unified multi-GPU build**, fully equivalent to DCTL v1.6.0:
 
-### Recommended: Unified Multi-GPU Build ⭐
-- **Unified**: `FadedBalancerPro.ofx` - **Single plugin with automatic GPU detection**
-  - Automatically selects the best available backend: CUDA → Metal → OpenCL → CPU
+### Unified Multi-GPU Build ⭐
+- **`FadedBalancerPro.ofx`** - Single plugin with automatic GPU detection
+  - Automatically selects the best available backend: Metal → OpenCL → CPU
   - Works on all platforms with all GPU types
   - **No need to choose** - the plugin picks the fastest option for your system
   - See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for details
 
-### Standalone GPU Builds
-For specialized use cases, individual GPU backends are also available:
-- **Metal GPU**: `FadedBalancerProMetal.ofx` - Apple Silicon & Intel Macs with Metal support
-- **CUDA GPU**: `FadedBalancerProCUDA.ofx` - NVIDIA GPUs (Windows/Linux) - **Production Ready**
-- **OpenCL GPU**: `FadedBalancerProOpenCL.ofx` - AMD/Intel GPUs (All platforms) - **Production Ready**
-- **CPU**: Reference CPU implementation (included in unified build)
-
-**✅ Verified Parity**: All builds produce identical output with the same processing pipeline as the [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL).
+**✅ Verified Parity**: Produces identical output with the same processing pipeline as the [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL).
 
 ### Pro vs Standard - Which Should I Use?
 
@@ -111,13 +104,11 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
 
 ### Build
 
-#### Recommended: Unified Build (All Platforms)
-Build a single plugin that automatically selects the best GPU backend:
+Build the unified plugin for your platform:
 
 **macOS:**
 ```bash
 ./build_unified_macos.sh --clean --install
-./install_both_paths.sh  # Install to both user and system paths
 ```
 
 **Windows:**
@@ -133,27 +124,7 @@ cmake --build . -j$(nproc)
 cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
 ```
 
-See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for complete unified build documentation.
-
-#### Alternative: Standalone GPU Builds
-For specialized use cases, you can build individual GPU variants:
-
-```bash
-# Build all supported versions for your platform
-bash ./build_and_test.sh --both
-
-# Build only CPU
-bash ./build_and_test.sh --cpu
-
-# Build only GPU (Metal - macOS)
-bash ./build_and_test.sh --gpu
-
-# Build only GPU (CUDA - NVIDIA)
-bash ./build_and_test.sh --cuda
-
-# Build only GPU (OpenCL - AMD/Intel)
-bash ./build_and_test.sh --opencl
-```
+See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for complete build documentation.
 
 **Windows Build Scripts (PowerShell):**
 ```powershell
