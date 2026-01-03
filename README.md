@@ -5,7 +5,7 @@
 ![Builds](https://img.shields.io/badge/builds-Unified%20Multi--GPU-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-The **professional-grade OFX plugin** for balancing RGB channels and correcting faded film scans, with custom preset support, multi-platform compatibility, and full Metal/CUDA GPU acceleration.
+The **professional-grade OFX plugin** for balancing RGB channels and correcting faded film scans, with custom preset support, multi-platform compatibility, and full CUDA/Metal/OpenCL GPU acceleration.
 
 ## What is FadedBalancer Pro?
 
@@ -23,7 +23,7 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 **What makes this the Pro edition:**
 - 💾 **Custom Preset System** - Save and share your own correction presets as JSON files
 - 🖥️ **Multi-Platform Support** - Works in DaVinci Resolve, Natron, Nuke, and other OFX hosts
-- ⚡ **Dedicated GPU Acceleration** - Metal (macOS) and CUDA (Windows/Linux) implementations
+- ⚡ **Dedicated GPU Acceleration** - CUDA (Windows/Linux), Metal (macOS), OpenCL (AMD/Intel), CPU fallback
 - 🔮 **Future-Ready** - More pro features planned (batch processing, preset marketplace, etc.)
 
 **Core Capabilities** (shared with standard version):
@@ -46,7 +46,7 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 ### Unified Multi-GPU Build ⭐
 - **`FadedBalancerPro.ofx`** - Single plugin with automatic GPU detection
-  - Automatically selects the best available backend: Metal → OpenCL → CPU
+  - Automatically selects the best available backend: CUDA (Windows/Linux) → Metal (macOS) → OpenCL → CPU
   - Works on all platforms with all GPU types
   - **No need to choose** - the plugin picks the fastest option for your system
   - See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for details
@@ -72,7 +72,7 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
 - **Identical Presets**: All 10 film stock correction presets produce pixel-perfect results
 - **v1.6.0 Features**: Shadow/highlight targeting for channel mixing, channel preview/isolation
 - **Consistent Processing**: Complete 11-step pipeline matches DCTL v1.6.0 exactly
-- **Cross-Platform**: CPU, Metal, and CUDA implementations produce identical output
+- **Cross-Platform**: CUDA, Metal, OpenCL, and CPU paths produce identical output
 - **Enhanced Mixing**: Donor luminance adjustment and tonal masking for precise restoration
 
 ## Quick Start (60 Seconds)
@@ -94,8 +94,8 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
 ### Build Requirements
 - CMake 3.18+
 - A C++17 compatible compiler (MSVC, Clang, or GCC)
-- **CUDA** (optional): NVIDIA CUDA Toolkit 11.0+ (for CUDA build)
-- **OpenCL** (optional): OpenCL SDK/drivers (for OpenCL build)
+- **CUDA** (optional): NVIDIA CUDA Toolkit 11.0+ (for CUDA support in the unified build)
+- **OpenCL** (optional): OpenCL SDK/drivers (for OpenCL support in the unified build)
   - AMD: AMD Adrenalin drivers
   - Intel: Intel Graphics drivers
   - NVIDIA: NVIDIA drivers (includes OpenCL support)
@@ -126,34 +126,21 @@ cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
 
 See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for complete build documentation.
 
-**Windows Build Scripts (PowerShell):**
-```powershell
-# CUDA (NVIDIA GPUs)
-.\build_cuda.ps1
-
-# OpenCL (AMD/Intel GPUs)
-.\build_opencl.ps1
-
-# Unified (all GPUs)
-.\build_unified.ps1
+**Build Scripts:**
+```bash
+# macOS
+./build_unified_macos.sh
 ```
 
-**Linux/macOS Build Scripts:**
-```bash
-# OpenCL
-./build_opencl.sh
-
-# CUDA (Linux only)
-./build_cuda.sh
-
-# Unified (recommended)
-./build_unified_macos.sh  # macOS
+```powershell
+# Windows
+.\build_unified.ps1
 ```
 
 ### Installation
 The build script copies bundles to your user plugin directory automatically.
 
-Manual installation (if needed) — bundles are in `build/`:
+Manual installation (if needed) — bundles are in `build_unified/`:
 
 -   **macOS**: Copy `*.ofx.bundle` to `/Library/OFX/Plugins/`.
 -   **Windows**: Copy `*.ofx.bundle` to `C:\Program Files\Common Files\OFX\Plugins\`.
@@ -162,10 +149,7 @@ Manual installation (if needed) — bundles are in `build/`:
 After installation, the plugins will be available in your OFX host application (e.g., DaVinci Resolve, Natron, Nuke).
 
 Identified in host as:
-- CPU: "FadedBalancerPro" (ID `com.fabiocolor.FadedBalancer`)
-- Metal: "FadedBalancerPro Metal" (ID `com.fabiocolor.FadedBalancerMetal`)
-- CUDA: "FadedBalancerPro CUDA" (ID `com.fabiocolor.FadedBalancerCUDA`)
-- OpenCL: "FadedBalancerPro OpenCL" (ID `com.fabiocolor.FadedBalancerOpenCL`)
+- "FadedBalancerPro" (ID `com.fabiocolor.FadedBalancer`)
 
 ## 🎨 Preset System
 
@@ -208,9 +192,9 @@ Faded Balancer Pro includes a streamlined preset workflow for quick color correc
 ### Custom Preset Storage
 
 Custom presets are saved as JSON files in:
-- **macOS**: `~/Library/Application Support/FadedBalancerPro/Templates/`
-- **Windows**: `%APPDATA%/FadedBalancerPro/Templates/`
-- **Linux**: `~/.local/share/FadedBalancerPro/Templates/`
+- **macOS**: `~/Documents/FadedBalancerPro/Templates/`
+- **Windows**: `%USERPROFILE%\Documents\FadedBalancerPro\Templates\`
+- **Linux**: `~/Documents/FadedBalancerPro/Templates/`
 
 **To share presets:** Simply copy the `.json` files between the Templates folders on different machines.
 
@@ -228,7 +212,7 @@ Custom presets are saved as JSON files in:
 - **[Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)** - Get productive in 5-10 minutes
 - **[Preset Guide](docs/PRESET_GUIDE.md)** - Understanding the 10 built-in presets with examples
 - **[FAQ](docs/FAQ.md)** - Frequently asked questions and Pro feature explanations
-- **[Parameter Reference](docs/PARAMETER_REFERENCE.md)** - Complete control documentation (40+ parameters)
+- **[Parameter Reference](docs/PARAMETER_REFERENCE.md)** - Control list and descriptions
 - **[Background: Film Fading](docs/BACKGROUND_FILM_FADING.md)** - The science behind chromogenic dye degradation
 - **[Advanced Workflows](docs/WORKFLOWS.md)** - Film restoration techniques and best practices
 - **[Troubleshooting](docs/TROUBLESHOOTING.md)** - Common issues and solutions
@@ -237,15 +221,16 @@ Custom presets are saved as JSON files in:
 
 ## ⚡ Performance
 
-**Which variant should I use?**
+**Unified backend selection**
 
-| Variant | Performance @ 4K | Best For |
+The unified plugin automatically picks the fastest available backend on your system. Typical 4K performance depends on the selected backend:
+
+| Backend | Performance @ 4K | Best For |
 |---------|------------------|----------|
 | **CUDA** | ~40-80 fps | Windows/Linux with NVIDIA GPU (RTX 3060+) |
 | **Metal** | ~30-60 fps | macOS with Apple Silicon (M1/M2/M3) or AMD GPU |
+| **OpenCL** | ~20-50 fps | AMD/Intel GPUs across platforms |
 | **CPU** | ~5-15 fps | Universal fallback, any platform |
-
-**Recommendation:** Use GPU variants (Metal or CUDA) for interactive grading. CPU variant is suitable for final rendering when GPU acceleration isn't available.
 
 **Host Application Support:**
 - ✅ DaVinci Resolve 18+ (Primary target, fully tested)

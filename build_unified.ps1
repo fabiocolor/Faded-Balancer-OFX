@@ -60,7 +60,7 @@ New-Item -Path $BUILD_DIR -ItemType Directory | Out-Null
 Write-Host "Configuring with CMake..." -ForegroundColor Yellow
 Set-Location $BUILD_DIR
 try {
-    cmake .. -DUSE_UNIFIED=ON -DUSE_METAL=OFF -A x64
+    cmake .. -DUSE_UNIFIED=ON -A x64
 }
 catch {
     Write-Error "CMake configuration failed."
