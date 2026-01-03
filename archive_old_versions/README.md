@@ -11,7 +11,6 @@ This directory contains legacy build scripts and documentation that have been su
 - `build_opencl.sh` - OpenCL-specific build script
 - `build_opencl.ps1` - Windows PowerShell OpenCL build
 - `install_both_paths.sh` - Old installation script for separate versions
-- `build_cpu_metal/` - Old build directory with CPU/Metal binaries
 
 ## Why Archived?
 
@@ -40,4 +39,4 @@ See [README_UNIFIED_BUILD.md](../README_UNIFIED_BUILD.md) for details.
 
 ## If You Need Historical Information
 
-Each archived script contains full documentation in its comments. If you need to understand how individual GPU variants were built, check the original scripts here.
+Each archived script contains full documentation in its comments. If you need to understand how individual GPU variants were built, check the original scripts here. Legacy build outputs are intentionally removed to keep the repository clean.

@@ -143,30 +143,26 @@
 > 4. Your preset is saved as a JSON file
 >
 > **Preset locations:**
-> - **macOS:** `~/Library/Application Support/FadedBalancerPro/Templates/`
-> - **Windows:** `%APPDATA%/FadedBalancerPro/Templates/`
-> - **Linux:** `~/.local/share/FadedBalancerPro/Templates/`
+> - **macOS:** `~/Documents/FadedBalancerPro/Templates/`
+> - **Windows:** `%USERPROFILE%\Documents\FadedBalancerPro\Templates\`
+> - **Linux:** `~/Documents/FadedBalancerPro/Templates/`
 >
 > **To share presets:**
-> Simply copy the `.json` file to a colleague's Templates folder. Presets are portable across platforms and plugin variants (CPU/Metal/CUDA).
+> Simply copy the `.json` file to a colleague's Templates folder. Presets are portable across platforms.
 >
 > **Reload to see new presets:** After adding preset files, reload the plugin to see them in the **Preset** dropdown.
 
 ---
 
-### What's the difference between the CPU, Metal, and CUDA variants?
+### How does the unified build choose a GPU backend?
 
-> All three variants produce **identical image quality** - they use the same processing algorithm and presets. The only difference is performance:
+> The unified plugin automatically selects the fastest available backend at runtime:
+> - **CUDA** (Windows/Linux with NVIDIA GPUs)
+> - **Metal** (macOS)
+> - **OpenCL** (AMD/Intel/NVIDIA across platforms)
+> - **CPU** (fallback if no GPU backend is available)
 >
-> | Variant | Performance @ 4K | Best For |
-> |---------|------------------|----------|
-> | **CUDA** | ~40-80 fps | Windows/Linux with NVIDIA GPU (RTX 3060+) |
-> | **Metal** | ~30-60 fps | macOS with Apple Silicon (M1/M2/M3) or AMD GPU |
-> | **CPU** | ~5-15 fps | Universal fallback, any platform |
->
-> **Recommendation:** Use GPU variants (Metal or CUDA) for interactive grading. CPU variant is suitable for final rendering when GPU acceleration isn't available.
->
-> **Installation note:** You can install multiple variants simultaneously - they have different plugin IDs and appear separately in your host application.
+> You can verify the active backend in your host logs (look for `[FadedBalancer Unified]` messages).
 
 ---
 
@@ -193,7 +189,7 @@
 > | **UI Slider Updates** | ✅ Sliders show preset values | ❌ Sliders don't move (DCTL limitation) |
 > | **Custom Presets** | ✅ Save/load as JSON | ❌ Built-in presets only |
 > | **Multi-Platform** | ✅ Resolve, Natron, Nuke, etc. | ❌ Resolve only |
-> | **GPU Acceleration** | ✅ Metal, CUDA, CPU | Resolve's GPU pipeline |
+> | **GPU Acceleration** | ✅ CUDA, Metal, OpenCL, CPU | Resolve's GPU pipeline |
 > | **Processing Quality** | Identical | Identical |
 > | **Built-in Presets** | Same 10 presets | Same 10 presets |
 >
