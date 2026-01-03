@@ -332,7 +332,7 @@ Over time, create custom presets for:
 
 For detailed technical parameter breakdowns showing exact values for each preset, see:
 - [Parameter Reference - Preset Definitions](PARAMETER_REFERENCE.md)
-- Source code: `src/FadedBalancerPro_CPU.cpp` lines 1216-1279
+- Source code: `src/FadedBalancerPro_Unified.cpp` (preset definitions)
 
 ---
 

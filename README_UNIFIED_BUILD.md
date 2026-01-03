@@ -99,10 +99,9 @@ cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
 ```cmake
 cmake .. \
     -DUSE_UNIFIED=ON \          # Enable unified multi-GPU build
-    -DUSE_CUDA=OFF \            # Disable standalone CUDA build
-    -DUSE_OPENCL=OFF \          # Disable standalone OpenCL build
-    -DUSE_METAL=OFF \           # Disable standalone Metal build
     -DCMAKE_BUILD_TYPE=Release
+
+Note: Standalone build variants are deprecated and removed. Use the unified build only.
 ```
 
 ### What Gets Included
@@ -122,22 +121,10 @@ All builds use the same identifier for maximum compatibility:
 com.fabiocolor.FadedBalancer
 ```
 
-### Bundle Names
+### Bundle Name
 
-**macOS:**
-- Unified: `FadedBalancerPro.ofx.bundle`
-- Metal-only: `FadedBalancerProMetal.ofx.bundle`
-- OpenCL-only: `FadedBalancerProOpenCL.ofx.bundle`
-
-**Windows:**
-- Unified: `FadedBalancerPro.ofx.bundle`
-- CUDA-only: `FadedBalancerProCUDA.ofx.bundle`
-- OpenCL-only: `FadedBalancerProOpenCL.ofx.bundle`
-
-**Linux:**
-- Unified: `FadedBalancerPro.ofx.bundle`
-- CUDA-only: `FadedBalancerProCUDA.ofx.bundle`
-- OpenCL-only: `FadedBalancerProOpenCL.ofx.bundle`
+All platforms use the same bundle name:
+- `FadedBalancerPro.ofx.bundle`
 
 ## Runtime GPU Detection
 
@@ -152,7 +139,7 @@ The plugin logs which backend is being used:
 
 ## Configuration Sharing
 
-All plugin versions (unified and standalone) share the same configuration:
+The unified plugin uses a single shared configuration:
 
 ### Parameters
 All parameters are defined in [`src/FadedBalancerParams.h`](src/FadedBalancerParams.h):
@@ -269,20 +256,20 @@ clinfo
 
 ### Multiple Plugin Versions Installed
 
-If you have both unified and standalone versions installed:
-1. Remove old standalone versions
+If you previously installed standalone variants:
+1. Remove old variant bundles
 2. Keep only the unified version: `FadedBalancerPro.ofx.bundle`
 
 ## Support
 
 For issues, questions, or contributions:
-- **GitHub**: [repository URL]
-- **Email**: [your email]
+- **GitHub**: https://github.com/fabiocolor/Faded-Balancer-OFX
+- **Email**: info@fabiocolor.com
 - **Documentation**: See `/docs` directory for technical details
 
 ## License
 
-Copyright (c) 2024 Fabio Color. All rights reserved.
+Released under the MIT License. See `LICENSE`.
 
 ---
 

@@ -84,9 +84,6 @@ echo "Configuring CMake..."
 cmake .. \
     -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
     -DUSE_UNIFIED=ON \
-    -DUSE_CUDA=OFF \
-    -DUSE_OPENCL=OFF \
-    -DUSE_METAL=OFF \
     -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
 # Build
