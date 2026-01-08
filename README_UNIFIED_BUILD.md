@@ -1,8 +1,10 @@
 # FadedBalancer PRO - Unified Multi-GPU Build
 
+> **This is the official production build.** Standalone CPU-only, Metal-only, CUDA-only, and OpenCL-only builds are deprecated.
+
 ## Overview
 
-The **Unified Build** creates a single plugin binary that automatically detects and uses the best available GPU backend at runtime. This provides maximum compatibility and performance across all platforms without requiring multiple plugin installations.
+The **Unified Build** creates a single plugin binary that automatically detects and uses the best available GPU backend at runtime. This is the **only supported version** of FadedBalancer Pro and provides maximum compatibility and performance across all platforms without requiring multiple plugin installations.
 
 ## Supported GPU Backends
 
@@ -98,11 +100,11 @@ cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
 
 ```cmake
 cmake .. \
-    -DUSE_UNIFIED=ON \          # Enable unified multi-GPU build
+    -DUSE_UNIFIED=ON \          # Unified multi-GPU build (default and only supported)
     -DCMAKE_BUILD_TYPE=Release
-
-Note: Standalone build variants are deprecated and removed. Use the unified build only.
 ```
+
+> **Important:** Standalone build variants (CPU-only, Metal-only, CUDA-only, OpenCL-only) have been deprecated. The unified build is now the only supported version and is the default build configuration.
 
 ### What Gets Included
 
@@ -254,11 +256,21 @@ system_profiler SPDisplaysDataType | grep OpenCL
 clinfo
 ```
 
-### Multiple Plugin Versions Installed
+### Migrating from Deprecated Standalone Builds
 
-If you previously installed standalone variants:
-1. Remove old variant bundles
-2. Keep only the unified version: `FadedBalancerPro.ofx.bundle`
+If you previously installed deprecated standalone variants (CPU-only, Metal-only, CUDA-only, OpenCL-only):
+
+1. **Remove all old plugin bundles** from your OFX plugins directory
+2. **Install only the unified version**: `FadedBalancerPro.ofx.bundle`
+3. **Restart your host application** to load the new unified plugin
+
+The unified plugin replaces all previous standalone builds with better performance and automatic GPU detection.
+
+**Old bundle names to remove:**
+- `FadedBalancerProCPU.ofx.bundle` (deprecated)
+- `FadedBalancerProMetal.ofx.bundle` (deprecated)
+- `FadedBalancerProCUDA.ofx.bundle` (deprecated)
+- `FadedBalancerProOpenCL.ofx.bundle` (deprecated)
 
 ## Support
 

@@ -156,13 +156,22 @@
 
 ### How does the unified build choose a GPU backend?
 
-> The unified plugin automatically selects the fastest available backend at runtime:
-> - **CUDA** (Windows/Linux with NVIDIA GPUs)
-> - **Metal** (macOS)
-> - **OpenCL** (AMD/Intel/NVIDIA across platforms)
-> - **CPU** (fallback if no GPU backend is available)
+> The **unified plugin** (the only supported version) automatically selects the fastest available backend at runtime:
+> - **CUDA** (Windows/Linux with NVIDIA GPUs) - Highest performance on NVIDIA hardware
+> - **Metal** (macOS) - Optimized for Apple Silicon and AMD GPUs
+> - **OpenCL** (AMD/Intel/NVIDIA) - Broad cross-platform compatibility
+> - **CPU** (Always available fallback with full feature parity)
 >
-> You can verify the active backend in your host logs (look for `[FadedBalancer Unified]` messages).
+> **How to verify the active backend:**
+> Check the plugin log file (`FadedBalancerPro_Unified.log`) and look for:
+> - `[FadedBalancerUnified] Using CUDA backend` - CUDA is active
+> - `[FadedBalancerUnified] Using Metal backend` - Metal is active
+> - `[FadedBalancerUnified] Using OpenCL backend` - OpenCL is active
+> - `[FadedBalancerUnified] Using CPU backend` - CPU fallback is active
+>
+> The log file contains detailed information about backend selection and GPU initialization.
+>
+> **Note:** Deprecated standalone builds (CPU-only, Metal-only, CUDA-only, OpenCL-only) are no longer supported. All users should use the unified build for automatic GPU detection and optimal performance.
 
 ---
 
@@ -175,6 +184,18 @@
 > - ✅ Natron 2.3+
 > - ✅ Nuke 13+ (OFX support required)
 > - ✅ Other OFX hosts (varying compatibility)
+>
+> **If the plugin fails to load in a specific host:**
+> 1. **Check the log file first** (`FadedBalancerPro_Unified.log`) - It will show exactly where loading fails
+> 2. Look for errors in the log file, especially during:
+>    - Plugin discovery (`getPluginIDs()`)
+>    - Plugin loading (`Factory::load()`)
+>    - Plugin description (`Factory::describe()`)
+>    - Context description (`Factory::describeInContext()`)
+>    - Instance creation (`Factory::createInstance()`)
+> 3. The log file includes host information (name, version, OFX API version) which helps diagnose compatibility issues
+>
+> See the [Troubleshooting Guide](TROUBLESHOOTING.md) for detailed instructions on using logs for debugging.
 >
 > The standard DCTL version only works in DaVinci Resolve.
 
@@ -189,7 +210,7 @@
 > | **UI Slider Updates** | ✅ Sliders show preset values | ❌ Sliders don't move (DCTL limitation) |
 > | **Custom Presets** | ✅ Save/load as JSON | ❌ Built-in presets only |
 > | **Multi-Platform** | ✅ Resolve, Natron, Nuke, etc. | ❌ Resolve only |
-> | **GPU Acceleration** | ✅ CUDA, Metal, OpenCL, CPU | Resolve's GPU pipeline |
+| **GPU Acceleration** | ✅ Unified build with CUDA/Metal/OpenCL/CPU (auto-detected) | Resolve's GPU pipeline |
 > | **Processing Quality** | Identical | Identical |
 > | **Built-in Presets** | Same 10 presets | Same 10 presets |
 >

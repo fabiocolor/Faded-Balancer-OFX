@@ -1,9 +1,9 @@
 #!/bin/bash
 ################################################################################
-# Build script for FadedBalancer PRO - Unified Multi-GPU Version (macOS)
-# Supports: Metal + OpenCL + CPU fallback
+# Build and Install script for FadedBalancer PRO - Unified Multi-GPU Version (macOS/Linux)
+# Supports: Metal + OpenCL + CPU fallback (macOS) or CUDA + OpenCL + CPU (Linux)
 #
-# This script builds a single unified plugin that automatically detects
+# This script builds and installs a single unified plugin that automatically detects
 # and uses the best available GPU backend at runtime.
 #
 # Usage:
@@ -11,7 +11,6 @@
 #
 # Options:
 #   --clean      Clean build directory before building
-#   --install    Install plugin to ~/Library/OFX/Plugins after building
 #   --release    Build in release mode (default is release)
 #   --debug      Build in debug mode with symbols
 #   --help       Show this help message
@@ -22,17 +21,12 @@ set -e  # Exit on error
 
 # Parse command line arguments
 CLEAN_BUILD=0
-INSTALL_PLUGIN=0
 BUILD_TYPE="Release"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --clean)
             CLEAN_BUILD=1
-            shift
-            ;;
-        --install)
-            INSTALL_PLUGIN=1
             shift
             ;;
         --debug)
@@ -103,48 +97,99 @@ if [ $? -eq 0 ]; then
     # Show bundle structure
     echo ""
     echo "Bundle structure:"
-    ls -lh "$BUNDLE_PATH/Contents/MacOS/"
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        ls -lh "$BUNDLE_PATH/Contents/MacOS/" 2>/dev/null || echo "  (Plugin files present)"
+    elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
+        ls -lh "$BUNDLE_PATH/Contents/Linux-x86_64/" 2>/dev/null || echo "  (Plugin files present)"
+    fi
     if [ -d "$BUNDLE_PATH/Contents/Resources" ]; then
         echo ""
         echo "Resources:"
         ls -lh "$BUNDLE_PATH/Contents/Resources/"
     fi
 
-    # Install if requested
-    if [ $INSTALL_PLUGIN -eq 1 ]; then
-        echo ""
-        echo "Installing plugin..."
-        INSTALL_DIR="$HOME/Library/OFX/Plugins"
-        mkdir -p "$INSTALL_DIR"
-
-        # Remove old version if exists
-        if [ -d "$INSTALL_DIR/FadedBalancerPro.ofx.bundle" ]; then
-            echo "  Removing old version..."
-            rm -rf "$INSTALL_DIR/FadedBalancerPro.ofx.bundle"
-        fi
-
-        # Copy new version
-        echo "  Copying to $INSTALL_DIR..."
-        cp -R "$BUNDLE_PATH" "$INSTALL_DIR/"
-
-        echo "✓ Plugin installed successfully!"
-        echo ""
-        echo "Installation location:"
-        echo "  $INSTALL_DIR/FadedBalancerPro.ofx.bundle"
-        echo ""
-        echo "The plugin will automatically detect and use:"
-        echo "  1. Metal (if available) - Best performance on Apple Silicon"
-        echo "  2. OpenCL (if available) - Good performance on AMD/Intel GPUs"
-        echo "  3. CPU (always available) - Fallback option"
+    # Install plugin
+    echo ""
+    echo "Installing plugin..."
+    
+    BUNDLE_NAME="FadedBalancerPro.ofx.bundle"
+    
+    # Detect platform and set install directory
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        # macOS
+        SYSTEM_PLUGIN_DIR="/Library/OFX/Plugins"
+        OFX_FILE="$BUNDLE_PATH/Contents/MacOS/FadedBalancerPro.ofx"
+    elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
+        # Linux
+        SYSTEM_PLUGIN_DIR="/usr/OFX/Plugins"
+        OFX_FILE="$BUNDLE_PATH/Contents/Linux-x86_64/FadedBalancerPro.ofx"
     else
-        echo ""
-        echo "To install the plugin, run:"
-        echo "  cp -R \"$BUNDLE_PATH\" \"$HOME/Library/OFX/Plugins/\""
-        echo ""
-        echo "Or rebuild with --install flag:"
-        echo "  ./build_unified_macos.sh --install"
+        echo "❌ ERROR: Unsupported platform: $OSTYPE"
+        exit 1
     fi
-
+    
+    INSTALL_PATH="$SYSTEM_PLUGIN_DIR/$BUNDLE_NAME"
+    
+    # Display plugin info
+    if [ -f "$OFX_FILE" ]; then
+        FILE_SIZE=$(du -h "$OFX_FILE" | cut -f1)
+        if [[ "$OSTYPE" == "darwin"* ]]; then
+            FILE_DATE=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M:%S" "$OFX_FILE" 2>/dev/null || date -r "$OFX_FILE" "+%Y-%m-%d %H:%M:%S")
+        else
+            FILE_DATE=$(stat -c "%y" "$OFX_FILE" 2>/dev/null | cut -d' ' -f1,2 | cut -d'.' -f1 || date -r "$OFX_FILE" "+%Y-%m-%d %H:%M:%S" 2>/dev/null || ls -l "$OFX_FILE" | awk '{print $6, $7, $8}')
+        fi
+        echo "Plugin to install:"
+        echo "  Location: $BUNDLE_PATH"
+        echo "  Build date: $FILE_DATE"
+        echo "  Size: $FILE_SIZE"
+        echo ""
+    fi
+    
+    # Create system directory if needed
+    echo "Creating system plugin directory..."
+    sudo mkdir -p "$SYSTEM_PLUGIN_DIR"
+    
+    # Remove old version
+    if [ -d "$INSTALL_PATH" ]; then
+        echo "Removing old version..."
+        sudo rm -rf "$INSTALL_PATH"
+    fi
+    
+    # Install plugin
+    echo "Installing plugin..."
+    sudo cp -R "$BUNDLE_PATH" "$SYSTEM_PLUGIN_DIR/"
+    
+    # Set permissions
+    echo "Setting permissions..."
+    sudo chmod -R 755 "$INSTALL_PATH"
+    
+    # Clean up bundle metadata (can interfere with DaVinci Resolve) - macOS only
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        echo "Cleaning up bundle metadata..."
+        sudo rm -f "$INSTALL_PATH/Contents/Info.plist" 2>/dev/null || true
+        sudo rm -f "$INSTALL_PATH/Contents/PkgInfo" 2>/dev/null || true
+    fi
+    
+    echo ""
+    echo "✅ SUCCESS! Plugin built and installed."
+    echo ""
+    echo "Installation location:"
+    echo "  $INSTALL_PATH"
+    echo ""
+    echo "Installed files:"
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        ls -lh "$INSTALL_PATH/Contents/MacOS"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
+    else
+        ls -lh "$INSTALL_PATH/Contents/Linux-x86_64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
+    fi
+    
+    echo ""
+    echo "Plugin ready to use in:"
+    echo "  • DaVinci Resolve"
+    echo "  • Natron"
+    echo "  • Any OFX-compatible host"
+    echo ""
+    echo "Please restart your video editing application to load the plugin."
     echo ""
     echo "Done!"
 else

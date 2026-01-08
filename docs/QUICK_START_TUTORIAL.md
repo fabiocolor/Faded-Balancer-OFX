@@ -14,6 +14,8 @@ Build the unified plugin and copy the bundle to your OFX plugins directory:
 
 Restart your host application after installation.
 
+**💡 Tip:** If the plugin doesn't appear or fails to load, check the log file first! The plugin automatically creates `FadedBalancerPro_Unified.log` in the directory where the host application was launched. This log file contains detailed information about plugin loading and will help identify any issues. See the [Troubleshooting Guide](TROUBLESHOOTING.md) for details.
+
 ---
 
 ## 2. Apply the plugin
@@ -78,11 +80,27 @@ Custom preset locations:
 
 ## Verify GPU backend
 
-The unified plugin automatically selects the fastest available backend. Check your host logs for lines like:
+The unified plugin automatically selects the fastest available backend. Check the plugin log file for backend selection information.
 
+**Finding the log file:**
+- **Default location**: `FadedBalancerPro_Unified.log` (in the directory where the host application was launched)
+- **Recommended**: Set a fixed location via `OFX_PLUGIN_LOGFILE` environment variable (see [Troubleshooting Guide](TROUBLESHOOTING.md))
+
+**What to look for in the log:**
 ```
-[FadedBalancer Unified] Using Metal backend (Apple GPU: Apple M1)
+[14:43:20] [FadedBalancerUnified] Factory::describe() - CUDA support enabled
+[14:43:23] [FadedBalancerUnified] render: CUDA enabled=1, stream=000001F98429C950
+[14:43:23] [FadedBalancerUnifiedProcessor] processImagesCUDA: Starting CUDA processing
 ```
+
+The log file contains comprehensive information about:
+- Plugin loading and host information
+- GPU backend selection (CUDA, Metal, OpenCL, or CPU)
+- Render operations with full details
+- Parameter changes and preset applications
+- Any errors or warnings
+
+See the [Troubleshooting Guide](TROUBLESHOOTING.md) for detailed instructions on using logs for debugging.
 
 ---
 
