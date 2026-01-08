@@ -60,6 +60,9 @@ namespace OFX {
 
     /** @brief Closes the log file. */
     void close(void);
+    
+    /** @brief Returns whether the log file is currently open. */
+    bool isOpen(void);
 
     /** @brief Prints to the log file. */
     void print(const char *format, ...);

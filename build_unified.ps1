@@ -1,5 +1,5 @@
-# FadedBalancer Pro - Windows Unified Build Script
-# Builds a single plugin with CUDA + OpenCL + CPU support
+# FadedBalancer Pro - Windows Unified Build and Install Script
+# Builds and installs a single plugin with CUDA + OpenCL + CPU support
 #
 # Usage: .\build_unified.ps1
 #
@@ -87,30 +87,13 @@ if (Test-Path "$WIN64_PATH/Release/FadedBalancerPro.ofx") {
     Write-Host "  OK Bundle structure fixed"
 }
 
-# Install
-Write-Host "Installing plugin..." -ForegroundColor Yellow
-
-# Create target directory
-if (-not (Test-Path $INSTALL_DIR)) {
-    Write-Host "Target directory '$INSTALL_DIR' does not exist. Attempting to create (admin required)..."
-    New-Item -Path $INSTALL_DIR -ItemType Directory -Force
-}
-
-# Copy
-try {
-    Copy-Item -Path "$BUNDLE_PATH" -Destination $INSTALL_DIR -Recurse -Force
-    Write-Host "SUCCESS: Successfully installed to: $INSTALL_DIR\$BUNDLE_NAME" -ForegroundColor Green
-}
-catch {
-    Write-Error "Failed to install. Ensure you are running as Administrator."
-}
-
 Write-Host ""
-Write-Host "Build and Installation Complete." -ForegroundColor Cyan
+Write-Host "Build Complete!" -ForegroundColor Green
 Write-Host ""
 Write-Host "Plugin Information:" -ForegroundColor Yellow
 Write-Host "  Name: FadedBalancerPro"
 Write-Host "  Type: Unified Multi-GPU"
+Write-Host "  Location: $BUNDLE_PATH"
 
 if ($hasCUDA) {
     Write-Host "  OK CUDA support: ENABLED (NVIDIA GPUs)" -ForegroundColor Green
@@ -125,4 +108,65 @@ Write-Host "The plugin will automatically detect and use the best available back
 Write-Host "  1. CUDA (if NVIDIA GPU detected)"
 Write-Host "  2. OpenCL (if AMD/Intel GPU detected)"
 Write-Host "  3. CPU (fallback if no GPU available)"
+Write-Host ""
+
+# Install plugin
+Write-Host "Installing plugin..." -ForegroundColor Cyan
+
+$INSTALL_DIR = "C:\Program Files\Common Files\OFX\Plugins"
+$INSTALL_PATH = Join-Path $INSTALL_DIR $BUNDLE_NAME
+
+# Check if we're running as administrator
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    Write-Host "Requesting administrator privileges..." -ForegroundColor Yellow
+    $arguments = "-NoExit -File `"$PSCommandPath`""
+    Start-Process powershell -ArgumentList $arguments -Verb RunAs
+    exit
+}
+
+# Display plugin info
+$ofxFile = Get-Item (Join-Path $BUNDLE_PATH "Contents\Win64\FadedBalancerPro.ofx")
+Write-Host "Plugin to install:" -ForegroundColor Yellow
+Write-Host "  Location: $BUNDLE_PATH"
+Write-Host "  Build date: $($ofxFile.LastWriteTime)"
+Write-Host "  Size: $(($ofxFile.Length/1MB).ToString('F2')) MB"
+Write-Host ""
+
+# Remove old version
+if (Test-Path $INSTALL_PATH) {
+    Write-Host "Removing old version..." -ForegroundColor Yellow
+    Remove-Item -Path $INSTALL_PATH -Recurse -Force
+}
+
+# Create install directory if needed
+if (-not (Test-Path $INSTALL_DIR)) {
+    Write-Host "Creating install directory..." -ForegroundColor Yellow
+    New-Item -Path $INSTALL_DIR -ItemType Directory -Force | Out-Null
+}
+
+# Install plugin
+Write-Host "Installing plugin..." -ForegroundColor Cyan
+Copy-Item -Path $BUNDLE_PATH -Destination $INSTALL_DIR -Recurse -Force
+
+Write-Host ""
+Write-Host "SUCCESS! Plugin built and installed." -ForegroundColor Green
+Write-Host ""
+Write-Host "Installation location:" -ForegroundColor Cyan
+Write-Host "  $INSTALL_PATH"
+Write-Host ""
+Write-Host "Installed files:" -ForegroundColor Cyan
+Get-ChildItem (Join-Path $INSTALL_PATH "Contents\Win64") | ForEach-Object {
+    $size = if ($_.Length -gt 1MB) { "$(($_.Length/1MB).ToString('F2')) MB" } else { "$(($_.Length/1KB).ToString('F1')) KB" }
+    Write-Host "  $($_.Name) - $size"
+}
+
+Write-Host ""
+Write-Host "Plugin ready to use in:" -ForegroundColor Green
+Write-Host "  • DaVinci Resolve"
+Write-Host "  • Natron"
+Write-Host "  • Any OFX-compatible host"
+Write-Host ""
+Write-Host "Please restart your video editing application to load the plugin." -ForegroundColor Yellow
 Write-Host ""

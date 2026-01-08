@@ -42,9 +42,9 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
 
 ## 🎉 Production Build
 
-**FadedBalancerPro** is maintained as a single **unified multi-GPU build**, fully equivalent to DCTL v1.6.0:
+**FadedBalancerPro** is maintained as a single **unified multi-GPU build** - this is the only supported version.
 
-### Unified Multi-GPU Build ⭐
+### Unified Multi-GPU Build (Current Version) ⭐
 - **`FadedBalancerPro.ofx`** - Single plugin with automatic GPU detection
   - Automatically selects the best available backend: CUDA (Windows/Linux) → Metal (macOS) → OpenCL → CPU
   - Works on all platforms with all GPU types
@@ -52,6 +52,8 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
   - See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for details
 
 **✅ Verified Parity**: Produces identical output with the same processing pipeline as the [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL).
+
+> **Note:** Standalone CPU-only, Metal-only, CUDA-only, and OpenCL-only builds are deprecated. All users should use the unified build for maximum compatibility and performance.
 
 ### Pro vs Standard - Which Should I Use?
 
@@ -87,6 +89,8 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
 
 **Want a guided tutorial?** See [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md) for a complete walkthrough with screenshots and examples.
 
+**⚠️ Having issues?** The plugin automatically creates a detailed log file (`FadedBalancerPro_Unified.log`) that will help identify any problems. **Always check the log file first** before making changes or reporting issues. See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for instructions.
+
 ---
 
 ## Build & Installation
@@ -100,51 +104,43 @@ This OFX plugin maintains **full mathematical parity** with [DCTL v1.6.0](https:
   - Intel: Intel Graphics drivers
   - NVIDIA: NVIDIA drivers (includes OpenCL support)
 
-> **Tip**: On Windows, you can run `.\install_deps.ps1` to automatically install CMake, CUDA, and Visual Studio Build Tools.
+### Build and Install
 
-### Build
-
-Build the unified plugin for your platform:
+Build and install the unified plugin for your platform:
 
 **macOS:**
 ```bash
-./build_unified_macos.sh --clean --install
+./build_unified_macos.sh --clean
 ```
+*Note: Requires administrator privileges (will prompt for sudo password)*
 
 **Windows:**
 ```powershell
 .\build_unified.ps1
 ```
+*Note: Requires administrator privileges (will auto-elevate on Windows)*
 
 **Linux:**
 ```bash
 mkdir build_unified && cd build_unified
 cmake .. -DUSE_UNIFIED=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build . -j$(nproc)
-cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
+cd ..
+sudo ./build_unified_macos.sh  # Uses same script as macOS (detects platform)
 ```
+
+The build and install scripts will:
+- Build the unified plugin with automatic GPU backend detection
+- Copy the plugin bundle to the system OFX plugins directory
+- Set proper permissions
+- Show installation confirmation with file details
 
 See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for complete build documentation.
 
-**Build Scripts:**
-```bash
-# macOS
-./build_unified_macos.sh
-```
-
-```powershell
-# Windows
-.\build_unified.ps1
-```
-
-### Installation
-The build script copies bundles to your user plugin directory automatically.
-
-Manual installation (if needed) — bundles are in `build_unified/`:
-
--   **macOS**: Copy `*.ofx.bundle` to `/Library/OFX/Plugins/`.
--   **Windows**: Copy `*.ofx.bundle` to `C:\Program Files\Common Files\OFX\Plugins\`.
--   **Linux**: Copy `*.ofx.bundle` to `/usr/OFX/Plugins/`.
+**System installation paths:**
+- **macOS**: `/Library/OFX/Plugins/`
+- **Windows**: `C:\Program Files\Common Files\OFX\Plugins\`
+- **Linux**: `/usr/OFX/Plugins/`
 
 After installation, the plugins will be available in your OFX host application (e.g., DaVinci Resolve, Natron, Nuke).
 
@@ -241,7 +237,39 @@ The unified plugin automatically picks the fastest available backend on your sys
 
 ## Support & Contributing
 
-**Found an issue?** Report it on [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
+**Found an issue?** 
+
+**⚠️ IMPORTANT: Before reporting issues, always check the plugin log file first!**
+
+The plugin automatically creates a detailed log file (`FadedBalancerPro_Unified.log`) that contains comprehensive information about plugin loading, initialization, and rendering. This log file will show the exact cause of most issues.
+
+**Log file location:**
+- **Default**: `FadedBalancerPro_Unified.log` (in the directory where the host application was launched)
+- **Recommended**: Set a fixed location via `OFX_PLUGIN_LOGFILE` environment variable
+  - **Windows**: `C:\Users\<YourUsername>\FadedBalancerPro_Unified.log`
+  - **macOS/Linux**: `~/FadedBalancerPro_Unified.log`
+
+**To set a fixed log location (Windows):**
+```powershell
+[System.Environment]::SetEnvironmentVariable("OFX_PLUGIN_LOGFILE", "$env:USERPROFILE\FadedBalancerPro_Unified.log", "User")
+```
+
+**To set a fixed log location (macOS/Linux):**
+```bash
+export OFX_PLUGIN_LOGFILE="$HOME/FadedBalancerPro_Unified.log"
+```
+
+After setting the environment variable, restart your host application.
+
+**When reporting issues, please include:**
+1. ✅ The complete log file (or relevant sections)
+2. ✅ Host application and version (from log file)
+3. ✅ OS and GPU details
+4. ✅ Steps to reproduce
+
+See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed instructions on using logs for debugging.
+
+**Report issues:** [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
 **Questions?** See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) or start a discussion
 
 **Contact:** info@fabiocolor.com

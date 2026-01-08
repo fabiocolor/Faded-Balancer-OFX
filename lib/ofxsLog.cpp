@@ -46,6 +46,7 @@ The log file is written to using printf style functions, rather than via c++ ios
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <ctime>
 
 //#define DEBUG // Uncomment to enable debug log
 #include "ofxsLog.h"
@@ -105,7 +106,19 @@ namespace OFX {
         if(shouldLog) {
           gLogFP = fopen(gLogFileName.c_str(), "a"); // Append mode so we don't overwrite
           if(gLogFP) {
-            fprintf(gLogFP, "\n=== Log session started ===\n");
+            // Add timestamp to log session start
+            time_t rawtime;
+            struct tm* timeinfo;
+            char timeStr[80];
+            time(&rawtime);
+            timeinfo = localtime(&rawtime);
+            strftime(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S", timeinfo);
+            
+            fprintf(gLogFP, "\n");
+            fprintf(gLogFP, "========================================\n");
+            fprintf(gLogFP, "=== Log session started: %s ===\n", timeStr);
+            fprintf(gLogFP, "=== Log file: %s ===\n", gLogFileName.c_str());
+            fprintf(gLogFP, "========================================\n");
             fflush(gLogFP);
           }
           return gLogFP != 0;
@@ -118,9 +131,22 @@ namespace OFX {
     void close(void)
     {
       if(gLogFP) {
+        time_t rawtime;
+        struct tm* timeinfo;
+        char timeStr[80];
+        time(&rawtime);
+        timeinfo = localtime(&rawtime);
+        strftime(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S", timeinfo);
+        fprintf(gLogFP, "=== Log session ended: %s ===\n", timeStr);
         fclose(gLogFP);
       }
       gLogFP = 0;
+    }
+    
+    /** @brief Returns whether the log file is currently open. */
+    bool isOpen(void)
+    {
+      return gLogFP != 0;
     }
 
     /** @brief Indent it, not MP sane at the moment */
@@ -149,6 +175,22 @@ namespace OFX {
     void print(const char *format, ...)
     {
       if(open()) {
+        // Add timestamp to each log entry during development
+        #ifndef ENABLE_LOGGING_BY_DEFAULT
+        #define ENABLE_LOGGING_BY_DEFAULT 1
+        #endif
+        
+        #if ENABLE_LOGGING_BY_DEFAULT == 1
+        // Add timestamp prefix for development builds
+        time_t rawtime;
+        struct tm* timeinfo;
+        char timeStr[20];
+        time(&rawtime);
+        timeinfo = localtime(&rawtime);
+        strftime(timeStr, sizeof(timeStr), "%H:%M:%S", timeinfo);
+        fprintf(gLogFP, "[%s] ", timeStr);
+        #endif
+        
         doIndent();
         va_list args;
         va_start(args, format);
