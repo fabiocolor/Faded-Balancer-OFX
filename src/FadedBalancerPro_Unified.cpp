@@ -12,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <map>
@@ -72,6 +73,7 @@
 #define kSupportsTiles false
 #define kSupportsMultiResolution true
 #define kSupportsMultipleClipPARs false
+#define kSupportsMultipleClipDepths true
 
 ////////////////////////////////////////////////////////////////////////////////
 // TEMPLATE MANAGER (shared with Metal/CPU versions)
@@ -88,40 +90,48 @@ struct TemplateData {
 class TemplateManager {
 public:
   static std::string getTemplatesDirectory() {
+    try {
 #ifdef __APPLE__
-    const char* home = getenv("HOME");
-    if (!home) {
-      struct passwd* pw = getpwuid(getuid());
-      if (pw) home = pw->pw_dir;
-    }
-    if (home) {
-      std::string dir = std::string(home) + "/Documents/FadedBalancerPro/Templates";
-      struct stat info;
-      if (stat(dir.c_str(), &info) != 0) {
+      const char* home = getenv("HOME");
+      if (!home) {
+        struct passwd* pw = getpwuid(getuid());
+        if (pw) home = pw->pw_dir;
+      }
+      if (home) {
+        std::string dir = std::string(home) + "/Documents/FadedBalancerPro/Templates";
+        struct stat info;
+        if (stat(dir.c_str(), &info) != 0) {
+          // Try to create directories, but don't fail if it doesn't work
+          mkdir((std::string(home) + "/Documents").c_str(), 0755);
+          mkdir((std::string(home) + "/Documents/FadedBalancerPro").c_str(), 0755);
+          mkdir(dir.c_str(), 0755);
+        }
+        return dir;
+      }
+#elif defined(_WIN32)
+      char path[MAX_PATH];
+      if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, path))) {
+        std::string dir = std::string(path) + "\\FadedBalancerPro\\Templates";
+        // Try to create directories, but don't fail if it doesn't work
+        _mkdir((std::string(path) + "\\FadedBalancerPro").c_str());
+        _mkdir(dir.c_str());
+        return dir;
+      }
+#else
+      const char* home = getenv("HOME");
+      if (home) {
+        std::string dir = std::string(home) + "/Documents/FadedBalancerPro/Templates";
+        // Try to create directories, but don't fail if it doesn't work
         mkdir((std::string(home) + "/Documents").c_str(), 0755);
         mkdir((std::string(home) + "/Documents/FadedBalancerPro").c_str(), 0755);
         mkdir(dir.c_str(), 0755);
+        return dir;
       }
-      return dir;
-    }
-#elif defined(_WIN32)
-    char path[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, path))) {
-      std::string dir = std::string(path) + "\\FadedBalancerPro\\Templates";
-      _mkdir((std::string(path) + "\\FadedBalancerPro").c_str());
-      _mkdir(dir.c_str());
-      return dir;
-    }
-#else
-    const char* home = getenv("HOME");
-    if (home) {
-      std::string dir = std::string(home) + "/Documents/FadedBalancerPro/Templates";
-      mkdir((std::string(home) + "/Documents").c_str(), 0755);
-      mkdir((std::string(home) + "/Documents/FadedBalancerPro").c_str(), 0755);
-      mkdir(dir.c_str(), 0755);
-      return dir;
-    }
 #endif
+    } catch (...) {
+      // If directory creation fails, return fallback path
+      OFX::Log::print("[TemplateManager] getTemplatesDirectory: Exception during directory setup, using fallback path");
+    }
     return "./Templates";
   }
 
@@ -1566,10 +1576,15 @@ class FadedBalancerUnified : public OFX::ImageEffect {
 public:
   explicit FadedBalancerUnified(OfxImageEffectHandle p_Handle);
 
+  // OFX required virtual functions
   virtual void render(const OFX::RenderArguments &p_Args);
+  virtual bool isIdentity(const OFX::IsIdentityArguments &p_Args, OFX::Clip *&identityClip, double &identityTime);
   virtual void changedParam(const OFX::InstanceChangedArgs &p_Args,
                             const std::string &p_ParamName);
   virtual void getClipPreferences(OFX::ClipPreferencesSetter &p_Args);
+  virtual void beginSequenceRender(const OFX::BeginSequenceRenderArguments &p_Args);
+  virtual void endSequenceRender(const OFX::EndSequenceRenderArguments &p_Args);
+  virtual void purgeCaches();
 
 private:
   OFX::DoubleParam *_fadeCorrection;
@@ -1618,8 +1633,30 @@ using namespace OFX;
 
 FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     : ImageEffect(p_Handle) {
+  // Ensure logging is initialized (may have been initialized in getPluginIDs or load)
+  if (!OFX::Log::isOpen()) {
+    const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
+    if (logFile) {
+      OFX::Log::setFileName(logFile);
+    } else {
+      OFX::Log::setFileName("FadedBalancerPro_Unified.log");
+    }
+    OFX::Log::open();
+  }
+  
+  OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction started");
+  OFX::Log::print("[FadedBalancerUnified] Constructor - Fetching clips...");
+  
   _srcClip = fetchClip(kOfxImageEffectSimpleSourceClipName);
   _dstClip = fetchClip(kOfxImageEffectOutputClipName);
+  
+  if (_srcClip && _dstClip) {
+    OFX::Log::print("[FadedBalancerUnified] Constructor - Clips fetched successfully");
+  } else {
+    OFX::Log::error(true, "[FadedBalancerUnified] Constructor - Failed to fetch clips");
+  }
+  
+  OFX::Log::print("[FadedBalancerUnified] Constructor - Fetching parameters...");
 
   _fadeCorrection = fetchDoubleParam("fadeCorrection");
   _globalOffset = fetchDoubleParam("globalOffset");
@@ -1666,18 +1703,44 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   _channelIsolation = fetchChoiceParam("channelIsolation");
   _outputToCineon = fetchBooleanParam("outputToCineon");
 
-  // Template management parameters
+  // Template management parameters - these are OPTIONAL
+  // Some hosts may not support string/push button params
   _presetMode = fetchChoiceParam("presetMode");
   _saveTemplateName = fetchStringParam("saveTemplateName");
   _saveTemplate = fetchPushButtonParam("saveTemplate");
 
+  // Validate all parameters were fetched successfully
+  if (!_fadeCorrection || !_globalOffset || !_globalShadows || !_globalMidtones ||
+      !_globalHighlights || !_redOffset || !_redShadows || !_redMidtones ||
+      !_redHighlights || !_greenOffset || !_greenShadows || !_greenMidtones ||
+      !_greenHighlights || !_blueOffset || !_blueShadows || !_blueMidtones ||
+      !_blueHighlights || !_preserveLuminance || !_redDarkenWith || !_redLightenWith ||
+      !_greenDarkenWith || !_greenLightenWith || !_blueDarkenWith || !_blueLightenWith ||
+      !_mixingShadowsStrength || !_mixingHighlightsStrength || !_donorLuminanceAdjust ||
+      !_copyRedSource || !_copyGreenSource || !_copyBlueSource || !_channelRemovalMode ||
+      !_channelIsolation || !_outputToCineon || !_srcClip || !_dstClip) {
+    OFX::Log::error(true, "[FadedBalancerUnified] Constructor: Failed to fetch one or more required parameters");
+    throw std::runtime_error("Failed to fetch required plugin parameters");
+  }
+  
+  OFX::Log::print("[FadedBalancerUnified] Constructor - All required parameters fetched successfully");
+
   // Initialize template state
   _lastPresetIndex = 0;
   _isApplyingTemplate = false;
+  OFX::Log::print("[FadedBalancerUnified] Constructor - Template state initialized");
 
-  // Update preset dropdown with custom templates
-  updatePresetDropdown();
+  // Update preset dropdown with custom templates (optional if template params not available)
+  if (_presetMode && _saveTemplateName && _saveTemplate) {
+    OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters available, updating preset dropdown");
+    updatePresetDropdown();
+  } else {
+    OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters not available (may be unsupported by host)");
+  }
+  
+  OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction completed successfully");
 }
+
 
 void FadedBalancerUnified::collectAllParameters(TemplateData& templateData, double time) {
   OFX::Log::print("[FadedBalancerUnified] collectAllParameters: Starting parameter collection at time %f", time);
@@ -1927,13 +1990,18 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
 }
 
 void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
-  OFX::Log::print("[FadedBalancerUnified] render: Starting render at time %f", p_Args.time);
+  OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER START ==========");
+  OFX::Log::print("[FadedBalancerUnified] render: Time: %f", p_Args.time);
+  OFX::Log::print("[FadedBalancerUnified] render: Render window: (%d,%d) -> (%d,%d)", 
+                  p_Args.renderWindow.x1, p_Args.renderWindow.y1, 
+                  p_Args.renderWindow.x2, p_Args.renderWindow.y2);
 
   if (!_srcClip || !_dstClip) {
     OFX::Log::error(true, "[FadedBalancerUnified] render: NULL clips - srcClip=%p, dstClip=%p", _srcClip, _dstClip);
     return;
   }
 
+  OFX::Log::print("[FadedBalancerUnified] render: Fetching source and destination images...");
   std::unique_ptr<OFX::Image> srcImg(_srcClip->fetchImage(p_Args.time));
   std::unique_ptr<OFX::Image> dstImg(_dstClip->fetchImage(p_Args.time));
 
@@ -1943,8 +2011,16 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   }
 
   OFX::Log::print("[FadedBalancerUnified] render: Images fetched successfully");
+  OFX::Log::print("[FadedBalancerUnified] render: Source image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)", 
+                  (int)srcImg->getPixelComponents(), (int)srcImg->getPixelDepth(),
+                  srcImg->getRenderScale().x, srcImg->getRenderScale().y);
+  OFX::Log::print("[FadedBalancerUnified] render: Destination image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)", 
+                  (int)dstImg->getPixelComponents(), (int)dstImg->getPixelDepth(),
+                  dstImg->getRenderScale().x, dstImg->getRenderScale().y);
 
   if (dstImg->getRenderScale().x != 1.0 || dstImg->getRenderScale().y != 1.0) {
+    OFX::Log::error(true, "[FadedBalancerUnified] render: Proxy rendering detected (scale: %.2f,%.2f) - not supported", 
+                    dstImg->getRenderScale().x, dstImg->getRenderScale().y);
     setPersistentMessage(OFX::Message::eMessageError, "",
                          "FadedBalancer does not support proxy inputs");
     return;
@@ -2076,10 +2152,12 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   // This works for "Zero Copy" too, just might serialize unnecessarily if host
   // uses streams. This is a safe fallback.
 
+  OFX::Log::print("[FadedBalancerUnified] render: Creating processor and setting up images...");
   FadedBalancerUnifiedProcessor processor(*this);
   processor.setSrcImg(srcImg.get());
   processor.setDstImg(dstImg.get());
   processor.setRenderWindow(p_Args.renderWindow);
+  OFX::Log::print("[FadedBalancerUnified] render: Processor created, fetching parameter values...");
 
   // Fetch choice parameter values
   int redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith;
@@ -2148,9 +2226,23 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
 
   OFX::Log::print("[FadedBalancerUnified] render: CUDA enabled=%d, stream=%p",
                   p_Args.isEnabledCudaRender, p_Args.pCudaStream);
-  OFX::Log::print("[FadedBalancerUnified] render: Calling processor.process()");
-  processor.process();
-  OFX::Log::print("[FadedBalancerUnified] render: Render completed successfully");
+  OFX::Log::print("[FadedBalancerUnified] render: All parameters fetched, setting film parameters...");
+  OFX::Log::print("[FadedBalancerUnified] render: Fade Correction: %.3f, Preset: %d", 
+                  _fadeCorrection->getValueAtTime(p_Args.time), 0);
+  
+  OFX::Log::print("[FadedBalancerUnified] render: Calling processor.process() - GPU backend will be auto-selected");
+  try {
+    processor.process();
+    OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER COMPLETED SUCCESSFULLY ==========");
+  } catch (const std::exception& e) {
+    OFX::Log::error(true, "[FadedBalancerUnified] render: Exception during processing: %s", e.what());
+    OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER FAILED ==========");
+    throw;
+  } catch (...) {
+    OFX::Log::error(true, "[FadedBalancerUnified] render: Unknown exception during processing");
+    OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER FAILED ==========");
+    throw;
+  }
 }
 
 void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
@@ -2243,6 +2335,161 @@ void FadedBalancerUnified::getClipPreferences(OFX::ClipPreferencesSetter &p_Args
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// OFX COMPLIANCE: Identity Check
+////////////////////////////////////////////////////////////////////////////////
+
+bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
+                                      OFX::Clip *&identityClip,
+                                      double &identityTime) {
+  // An effect is identity if all controls are at their default values
+  // OR if there's no source image
+  
+  // Check if fade correction is zero (no correction)
+  double fadeCorrection = _fadeCorrection->getValueAtTime(p_Args.time);
+  
+  // Check if all LGGO parameters are at defaults
+  double globalOffset = _globalOffset->getValueAtTime(p_Args.time);
+  double globalShadows = _globalShadows->getValueAtTime(p_Args.time);
+  double globalMidtones = _globalMidtones->getValueAtTime(p_Args.time);
+  double globalHighlights = _globalHighlights->getValueAtTime(p_Args.time);
+  
+  double redOffset = _redOffset->getValueAtTime(p_Args.time);
+  double redShadows = _redShadows->getValueAtTime(p_Args.time);
+  double redMidtones = _redMidtones->getValueAtTime(p_Args.time);
+  double redHighlights = _redHighlights->getValueAtTime(p_Args.time);
+  
+  double greenOffset = _greenOffset->getValueAtTime(p_Args.time);
+  double greenShadows = _greenShadows->getValueAtTime(p_Args.time);
+  double greenMidtones = _greenMidtones->getValueAtTime(p_Args.time);
+  double greenHighlights = _greenHighlights->getValueAtTime(p_Args.time);
+  
+  double blueOffset = _blueOffset->getValueAtTime(p_Args.time);
+  double blueShadows = _blueShadows->getValueAtTime(p_Args.time);
+  double blueMidtones = _blueMidtones->getValueAtTime(p_Args.time);
+  double blueHighlights = _blueHighlights->getValueAtTime(p_Args.time);
+  
+  bool preserveLuminance = _preserveLuminance->getValueAtTime(p_Args.time);
+  
+  double redOutGreenIn = _redOutGreenIn->getValueAtTime(p_Args.time);
+  double redOutBlueIn = _redOutBlueIn->getValueAtTime(p_Args.time);
+  double greenOutRedIn = _greenOutRedIn->getValueAtTime(p_Args.time);
+  double greenOutBlueIn = _greenOutBlueIn->getValueAtTime(p_Args.time);
+  double blueOutRedIn = _blueOutRedIn->getValueAtTime(p_Args.time);
+  double blueOutGreenIn = _blueOutGreenIn->getValueAtTime(p_Args.time);
+  
+  int redDarkenWith;
+  _redDarkenWith->getValueAtTime(p_Args.time, redDarkenWith);
+  int redLightenWith;
+  _redLightenWith->getValueAtTime(p_Args.time, redLightenWith);
+  int greenDarkenWith;
+  _greenDarkenWith->getValueAtTime(p_Args.time, greenDarkenWith);
+  int greenLightenWith;
+  _greenLightenWith->getValueAtTime(p_Args.time, greenLightenWith);
+  int blueDarkenWith;
+  _blueDarkenWith->getValueAtTime(p_Args.time, blueDarkenWith);
+  int blueLightenWith;
+  _blueLightenWith->getValueAtTime(p_Args.time, blueLightenWith);
+  
+  double mixingShadowsStrength = _mixingShadowsStrength->getValueAtTime(p_Args.time);
+  double mixingHighlightsStrength = _mixingHighlightsStrength->getValueAtTime(p_Args.time);
+  double donorLuminanceAdjust = _donorLuminanceAdjust->getValueAtTime(p_Args.time);
+  
+  int copyRedSource;
+  _copyRedSource->getValueAtTime(p_Args.time, copyRedSource);
+  int copyGreenSource;
+  _copyGreenSource->getValueAtTime(p_Args.time, copyGreenSource);
+  int copyBlueSource;
+  _copyBlueSource->getValueAtTime(p_Args.time, copyBlueSource);
+  
+  int channelRemovalMode;
+  _channelRemovalMode->getValueAtTime(p_Args.time, channelRemovalMode);
+  int channelIsolation;
+  _channelIsolation->getValueAtTime(p_Args.time, channelIsolation);
+  
+  bool outputToCineon = _outputToCineon->getValueAtTime(p_Args.time);
+  
+  // Check if all parameters are at their defaults
+  const double epsilon = 1e-6;
+  if (std::abs(fadeCorrection) < epsilon &&
+      std::abs(globalOffset) < epsilon &&
+      std::abs(globalShadows) < epsilon &&
+      std::abs(globalMidtones - 1.0) < epsilon &&
+      std::abs(globalHighlights - 1.0) < epsilon &&
+      std::abs(redOffset) < epsilon &&
+      std::abs(redShadows) < epsilon &&
+      std::abs(redMidtones - 1.0) < epsilon &&
+      std::abs(redHighlights - 1.0) < epsilon &&
+      std::abs(greenOffset) < epsilon &&
+      std::abs(greenShadows) < epsilon &&
+      std::abs(greenMidtones - 1.0) < epsilon &&
+      std::abs(greenHighlights - 1.0) < epsilon &&
+      std::abs(blueOffset) < epsilon &&
+      std::abs(blueShadows) < epsilon &&
+      std::abs(blueMidtones - 1.0) < epsilon &&
+      std::abs(blueHighlights - 1.0) < epsilon &&
+      !preserveLuminance &&
+      std::abs(redOutGreenIn) < epsilon &&
+      std::abs(redOutBlueIn) < epsilon &&
+      std::abs(greenOutRedIn) < epsilon &&
+      std::abs(greenOutBlueIn) < epsilon &&
+      std::abs(blueOutRedIn) < epsilon &&
+      std::abs(blueOutGreenIn) < epsilon &&
+      redDarkenWith == 0 &&
+      redLightenWith == 0 &&
+      greenDarkenWith == 0 &&
+      greenLightenWith == 0 &&
+      blueDarkenWith == 0 &&
+      blueLightenWith == 0 &&
+      std::abs(mixingShadowsStrength - 1.0) < epsilon &&
+      std::abs(mixingHighlightsStrength - 1.0) < epsilon &&
+      std::abs(donorLuminanceAdjust - 1.0) < epsilon &&
+      copyRedSource == 0 &&
+      copyGreenSource == 0 &&
+      copyBlueSource == 0 &&
+      channelRemovalMode == 0 &&
+      channelIsolation == 0 &&
+      !outputToCineon) {
+    identityClip = _srcClip;
+    identityTime = p_Args.time;
+    return true;
+  }
+  
+  return false;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// OFX COMPLIANCE: Sequence Render Hooks
+////////////////////////////////////////////////////////////////////////////////
+
+void FadedBalancerUnified::beginSequenceRender(
+    const OFX::BeginSequenceRenderArguments &p_Args) {
+  // Called at the beginning of a sequence render
+  // Can be used for optimization (e.g., pre-allocating resources)
+  OFX::Log::print("[FadedBalancerUnified] beginSequenceRender: Starting sequence at time %f",
+                  p_Args.frameRange.min);
+}
+
+void FadedBalancerUnified::endSequenceRender(
+    const OFX::EndSequenceRenderArguments &p_Args) {
+  // Called at the end of a sequence render
+  // Can be used for cleanup (e.g., deallocating resources)
+  OFX::Log::print("[FadedBalancerUnified] endSequenceRender: Sequence ended");
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// OFX COMPLIANCE: Cache Purge Hook
+////////////////////////////////////////////////////////////////////////////////
+
+void FadedBalancerUnified::purgeCaches() {
+  // Called when the host wants to free up memory
+  // This is where we would deallocate any cached resources
+  OFX::Log::print("[FadedBalancerUnified] purgeCaches: Purging caches");
+  
+  // If we had any GPU caches or temporary buffers, we'd deallocate them here
+  // Currently, the GPU kernels are stateless, so nothing to do
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // FACTORY
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -2255,56 +2502,143 @@ public:
       : PluginFactoryHelper<FadedBalancerCUDAFactory>(
             kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor) {}
 
+  virtual void load() {
+    // Initialize logging early for plugin load tracking
+    const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
+    if (logFile) {
+      OFX::Log::setFileName(logFile);
+    } else {
+      OFX::Log::setFileName("FadedBalancerPro_Unified.log");
+    }
+    OFX::Log::open();
+    OFX::Log::print("========================================");
+    OFX::Log::print("[FadedBalancerUnified] Factory::load() - Plugin loading started");
+    OFX::Log::print("[FadedBalancerUnified] Plugin ID: %s", kPluginIdentifier);
+    OFX::Log::print("[FadedBalancerUnified] Version: %d.%d", kPluginVersionMajor, kPluginVersionMinor);
+    
+    // Log host information if available
+    try {
+      OFX::ImageEffectHostDescription* hostDesc = OFX::getImageEffectHostDescription();
+      if (hostDesc) {
+        OFX::Log::print("[FadedBalancerUnified] Host Information:");
+        OFX::Log::print("[FadedBalancerUnified]   Host Name: %s", hostDesc->hostName.c_str());
+        OFX::Log::print("[FadedBalancerUnified]   Host Label: %s", hostDesc->hostLabel.c_str());
+        OFX::Log::print("[FadedBalancerUnified]   Host Version: %d.%d.%d", 
+                        hostDesc->versionMajor, hostDesc->versionMinor, hostDesc->versionMicro);
+        if (!hostDesc->versionLabel.empty()) {
+          OFX::Log::print("[FadedBalancerUnified]   Version Label: %s", hostDesc->versionLabel.c_str());
+        }
+        OFX::Log::print("[FadedBalancerUnified]   OFX API Version: %d.%d", 
+                        hostDesc->APIVersionMajor, hostDesc->APIVersionMinor);
+        OFX::Log::print("[FadedBalancerUnified]   Supports Multi-Resolution: %s", 
+                        hostDesc->supportsMultiResolution ? "Yes" : "No");
+        OFX::Log::print("[FadedBalancerUnified]   Supports Tiles: %s", 
+                        hostDesc->supportsTiles ? "Yes" : "No");
+        OFX::Log::print("[FadedBalancerUnified]   Supports CUDA: %s", 
+                        hostDesc->supportsCudaRender ? "Yes" : "No");
+        OFX::Log::print("[FadedBalancerUnified]   Supports Metal: %s", 
+                        hostDesc->supportsMetalRender ? "Yes" : "No");
+        OFX::Log::print("[FadedBalancerUnified]   Supports OpenCL: %s", 
+                        hostDesc->supportsOpenCLRender ? "Yes" : "No");
+      } else {
+        OFX::Log::print("[FadedBalancerUnified] Host description not yet available");
+      }
+    } catch (...) {
+      OFX::Log::print("[FadedBalancerUnified] Could not retrieve host information");
+    }
+    
+    OFX::Log::print("[FadedBalancerUnified] Factory::load() - Plugin loading completed");
+  }
+
+  virtual void unload() {
+    OFX::Log::print("[FadedBalancerUnified] Factory::unload() - Plugin unloading");
+    OFX::Log::close();
+  }
+
   virtual void describe(ImageEffectDescriptor &p_Desc) {
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Starting plugin description");
+    
     p_Desc.setLabels(kPluginName, kPluginName, kPluginName);
     p_Desc.setPluginGrouping(kPluginGrouping);
     p_Desc.setPluginDescription(kPluginDescription);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Set plugin labels and description");
 
+    // Supported contexts
     p_Desc.addSupportedContext(eContextFilter);
     p_Desc.addSupportedContext(eContextGeneral);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Added supported contexts (Filter, General)");
 
+    // Supported bit depths - REQUIRED for Natron
+    p_Desc.addSupportedBitDepth(eBitDepthFloat);
+    p_Desc.addSupportedBitDepth(eBitDepthUShort);
+    p_Desc.addSupportedBitDepth(eBitDepthUByte);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Added supported bit depths (Float, UShort, UByte)");
+
+    // Plugin capabilities
+    p_Desc.setSingleInstance(false);
+    p_Desc.setHostFrameThreading(false);
     p_Desc.setSupportsMultiResolution(kSupportsMultiResolution);
     p_Desc.setSupportsTiles(kSupportsTiles);
-    p_Desc.setSupportsMultipleClipPARs(kSupportsMultipleClipPARs);
+    p_Desc.setTemporalClipAccess(false);
     p_Desc.setRenderTwiceAlways(false);
-    p_Desc.setSupportsMultipleClipDepths(false);
+    p_Desc.setSupportsMultipleClipPARs(kSupportsMultipleClipPARs);
+    p_Desc.setSupportsMultipleClipDepths(kSupportsMultipleClipDepths);
+    p_Desc.setRenderThreadSafety(eRenderFullySafe);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Set plugin capabilities (MultiRes: %s, Tiles: %s, ThreadSafe: FullySafe)", 
+                    kSupportsMultiResolution ? "true" : "false", kSupportsTiles ? "true" : "false");
 
-    // Advertise GPU support based on compile-time configuration
-#ifdef WITH_CUDA
-    // CUDA support (NVIDIA GPUs)
+    // Advertise GPU support per OFX 1.5 specification
     OFX::PropertySet props = p_Desc.getPropertySet();
+    
+#ifdef WITH_CUDA
+    // CUDA support (NVIDIA GPUs) - OFX 1.5 GPU Rendering Suite
     props.propSetString(kOfxImageEffectPropCudaRenderSupported, "true");
     props.propSetString(kOfxImageEffectPropCudaStreamSupported, "true");
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - CUDA support enabled");
 #endif
 
 #ifdef WITH_METAL
 #ifdef __APPLE__
-    // Metal support (Apple GPUs)
+    // Metal support (Apple GPUs) - OFX 1.5 GPU Rendering Suite
+    props.propSetString(kOfxImageEffectPropMetalRenderSupported, "true");
     p_Desc.setSupportsMetalRender(true);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Metal support enabled");
 #endif
 #endif
 
 #ifdef WITH_OPENCL
-    // OpenCL support (AMD/Intel/NVIDIA GPUs)
+    // OpenCL support (AMD/Intel/NVIDIA GPUs) - OFX 1.5 GPU Rendering Suite
+    props.propSetString(kOfxImageEffectPropOpenCLRenderSupported, "true");
     p_Desc.setSupportsOpenCLRender(true);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - OpenCL support enabled");
 #endif
+    
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Plugin description completed");
   }
 
   virtual void describeInContext(ImageEffectDescriptor &p_Desc,
                                  ContextEnum p_Context) {
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Starting context description");
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Context: %d", (int)p_Context);
+    
     // Clips
     ClipDescriptor *srcClip =
         p_Desc.defineClip(kOfxImageEffectSimpleSourceClipName);
     srcClip->addSupportedComponent(ePixelComponentRGBA);
+    srcClip->addSupportedComponent(ePixelComponentRGB);
     srcClip->setTemporalClipAccess(false);
     srcClip->setSupportsTiles(kSupportsTiles);
     srcClip->setIsMask(false);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Source clip defined (RGBA, RGB)");
 
     ClipDescriptor *dstClip = p_Desc.defineClip(kOfxImageEffectOutputClipName);
     dstClip->addSupportedComponent(ePixelComponentRGBA);
+    dstClip->addSupportedComponent(ePixelComponentRGB);
     dstClip->setSupportsTiles(kSupportsTiles);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Output clip defined (RGBA, RGB)");
 
     OFX::PageParamDescriptor *page = p_Desc.definePageParam("Controls");
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Controls page created, starting parameter definitions");
 
     // Main controls
     {
@@ -2882,9 +3216,17 @@ public:
       param->appendOption("Highlight Lift Blue Shadow");
 
       // Add custom presets dynamically
-      std::vector<std::string> customTemplates = TemplateManager::listCustomTemplates();
-      for (const auto& templateName : customTemplates) {
-        param->appendOption(templateName);
+      // Wrap in try-catch to prevent plugin load failures if template enumeration fails
+      // (e.g., file system access issues in some hosts like Natron)
+      try {
+        std::vector<std::string> customTemplates = TemplateManager::listCustomTemplates();
+        for (const auto& templateName : customTemplates) {
+          param->appendOption(templateName);
+        }
+      } catch (const std::exception& e) {
+        OFX::Log::print("[FadedBalancerUnified] describeInContext: Failed to enumerate custom templates during plugin load: %s. Plugin will load without custom presets.", e.what());
+      } catch (...) {
+        OFX::Log::print("[FadedBalancerUnified] describeInContext: Unknown error enumerating custom templates during plugin load. Plugin will load without custom presets.");
       }
 
       param->setDefault(1); // Default to "None" (was 0, now 1 since Custom is 0)
@@ -2912,16 +3254,45 @@ public:
       param->setHint("Save current settings as a custom preset. The preset will appear in the main Preset dropdown above after reloading the plugin.");
       page->addChild(*param);
     }
+    
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - All parameters defined, context description completed");
   }
 
 
   virtual ImageEffect *createInstance(OfxImageEffectHandle p_Handle,
                                       ContextEnum p_Context) {
-    return new FadedBalancerUnified(p_Handle);
+    OFX::Log::print("[FadedBalancerUnified] Factory::createInstance() - Creating plugin instance");
+    OFX::Log::print("[FadedBalancerUnified] Factory::createInstance() - Context: %d", (int)p_Context);
+    try {
+      FadedBalancerUnified* instance = new FadedBalancerUnified(p_Handle);
+      OFX::Log::print("[FadedBalancerUnified] Factory::createInstance() - Plugin instance created successfully");
+      return instance;
+    } catch (const std::exception& e) {
+      OFX::Log::error(true, "[FadedBalancerUnified] Factory::createInstance() - Exception during instance creation: %s", e.what());
+      throw;
+    } catch (...) {
+      OFX::Log::error(true, "[FadedBalancerUnified] Factory::createInstance() - Unknown exception during instance creation");
+      throw;
+    }
   }
 };
 
 void OFX::Plugin::getPluginIDs(OFX::PluginFactoryArray &p_FactoryArray) {
+  // Initialize logging as early as possible
+  const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
+  if (logFile) {
+    OFX::Log::setFileName(logFile);
+  } else {
+    OFX::Log::setFileName("FadedBalancerPro_Unified.log");
+  }
+  OFX::Log::open();
+  OFX::Log::print("========================================");
+  OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Plugin discovery started");
+  OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Plugin ID: %s", kPluginIdentifier);
+  OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Version: %d.%d", kPluginVersionMajor, kPluginVersionMinor);
+  
   static FadedBalancerCUDAFactory p_Factory;
   p_FactoryArray.push_back(&p_Factory);
+  
+  OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Factory registered, plugin discovery completed");
 }
