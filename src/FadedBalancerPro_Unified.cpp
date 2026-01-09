@@ -1703,13 +1703,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   _channelIsolation = fetchChoiceParam("channelIsolation");
   _outputToCineon = fetchBooleanParam("outputToCineon");
 
-  // Template management parameters - these are OPTIONAL
-  // Some hosts may not support string/push button params
-  _presetMode = fetchChoiceParam("presetMode");
-  _saveTemplateName = fetchStringParam("saveTemplateName");
-  _saveTemplate = fetchPushButtonParam("saveTemplate");
-
-  // Validate all parameters were fetched successfully
+  // Validate all REQUIRED parameters were fetched successfully (before trying optional ones)
   if (!_fadeCorrection || !_globalOffset || !_globalShadows || !_globalMidtones ||
       !_globalHighlights || !_redOffset || !_redShadows || !_redMidtones ||
       !_redHighlights || !_greenOffset || !_greenShadows || !_greenMidtones ||
@@ -1722,18 +1716,46 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     OFX::Log::error(true, "[FadedBalancerUnified] Constructor: Failed to fetch one or more required parameters");
     throw std::runtime_error("Failed to fetch required plugin parameters");
   }
-  
+
   OFX::Log::print("[FadedBalancerUnified] Constructor - All required parameters fetched successfully");
+
+  // Template management parameters - these are OPTIONAL
+  // Some hosts may not support string/push button params
+  // IMPORTANT: Fetch these AFTER validating required params to avoid crashes
+  try {
+    _presetMode = fetchChoiceParam("presetMode");
+    _saveTemplateName = fetchStringParam("saveTemplateName");
+    _saveTemplate = fetchPushButtonParam("saveTemplate");
+
+    if (_presetMode && _saveTemplateName && _saveTemplate) {
+      OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters available");
+    } else {
+      OFX::Log::print("[FadedBalancerUnified] Constructor - Some template parameters unavailable (expected for basic hosts)");
+      // Set to NULL explicitly if fetch failed
+      if (!_presetMode) _presetMode = nullptr;
+      if (!_saveTemplateName) _saveTemplateName = nullptr;
+      if (!_saveTemplate) _saveTemplate = nullptr;
+    }
+  } catch (const std::exception& e) {
+    OFX::Log::print("[FadedBalancerUnified] Constructor - Exception fetching template parameters (expected for basic hosts): %s", e.what());
+    _presetMode = nullptr;
+    _saveTemplateName = nullptr;
+    _saveTemplate = nullptr;
+  }
 
   // Initialize template state
   _lastPresetIndex = 0;
   _isApplyingTemplate = false;
   OFX::Log::print("[FadedBalancerUnified] Constructor - Template state initialized");
 
-  // Update preset dropdown with custom templates (optional if template params not available)
+  // Update preset dropdown with custom templates (only if template params are available)
   if (_presetMode && _saveTemplateName && _saveTemplate) {
     OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters available, updating preset dropdown");
-    updatePresetDropdown();
+    try {
+      updatePresetDropdown();
+    } catch (const std::exception& e) {
+      OFX::Log::print("[FadedBalancerUnified] Constructor - Exception in updatePresetDropdown (non-fatal): %s", e.what());
+    }
   } else {
     OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters not available (may be unsupported by host)");
   }
@@ -2253,8 +2275,13 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     OFX::Log::print("[FadedBalancerUnified] changedParam: Ignoring change during template application");
     return;
   }
-  // Handle save preset button
+  // Handle save preset button (only if template parameters are available)
   if (p_ParamName == "saveTemplate") {
+    if (!_saveTemplateName || !_saveTemplate) {
+      OFX::Log::print("[FadedBalancerUnified] changedParam: Template parameters not available (host doesn't support them)");
+      return;
+    }
+
     std::string name;
     _saveTemplateName->getValue(name);
 
@@ -2278,6 +2305,11 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     return;
   }
   if (p_ParamName == "presetMode") {
+    if (!_presetMode) {
+      OFX::Log::print("[FadedBalancerUnified] changedParam: Preset mode parameter not available (host doesn't support it)");
+      return;
+    }
+
     int presetIndex;
     _presetMode->getValue(presetIndex);
     _lastPresetIndex = presetIndex;
@@ -2315,7 +2347,8 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
 
   // When user adjusts any parameter, switch to Custom (index 0) but KEEP current values
   // This allows users to build on top of a preset and then save it as a new custom preset
-  if (p_ParamName != "presetMode" && p_ParamName != "saveTemplate" && p_ParamName != "saveTemplateName") {
+  // Only do this if preset mode is available
+  if (_presetMode && p_ParamName != "presetMode" && p_ParamName != "saveTemplate" && p_ParamName != "saveTemplateName") {
     int currentPreset;
     _presetMode->getValue(currentPreset);
     // Only switch to Custom if we're currently on a preset (not already Custom or None)
@@ -2592,27 +2625,54 @@ public:
     
 #ifdef WITH_CUDA
     // CUDA support (NVIDIA GPUs) - OFX 1.5 GPU Rendering Suite
-    props.propSetString(kOfxImageEffectPropCudaRenderSupported, "true");
-    props.propSetString(kOfxImageEffectPropCudaStreamSupported, "true");
-    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - CUDA support enabled");
+    // Some hosts don't support GPU rendering props (OFX 1.4 and earlier)
+    try {
+      props.propSetString(kOfxImageEffectPropCudaRenderSupported, "true");
+      props.propSetString(kOfxImageEffectPropCudaStreamSupported, "true");
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - CUDA support enabled");
+    } catch (const std::exception& e) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - CUDA properties not supported by host (expected for OFX 1.4 hosts): %s", e.what());
+    } catch (...) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - CUDA properties not supported by host (expected for OFX 1.4 hosts)");
+    }
 #endif
 
 #ifdef WITH_METAL
 #ifdef __APPLE__
     // Metal support (Apple GPUs) - OFX 1.5 GPU Rendering Suite
-    props.propSetString(kOfxImageEffectPropMetalRenderSupported, "true");
-    p_Desc.setSupportsMetalRender(true);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Metal support enabled");
+    // Some hosts don't support GPU rendering props (OFX 1.4 and earlier)
+    try {
+      props.propSetString(kOfxImageEffectPropMetalRenderSupported, "true");
+      p_Desc.setSupportsMetalRender(true);
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Metal support enabled");
+    } catch (const std::exception& e) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Metal properties not supported by host (expected for OFX 1.4 hosts): %s", e.what());
+    } catch (...) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Metal properties not supported by host (expected for OFX 1.4 hosts)");
+    }
 #endif
 #endif
 
 #ifdef WITH_OPENCL
     // OpenCL support (AMD/Intel/NVIDIA GPUs) - OFX 1.5 GPU Rendering Suite
-    props.propSetString(kOfxImageEffectPropOpenCLRenderSupported, "true");
-    p_Desc.setSupportsOpenCLRender(true);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - OpenCL support enabled");
+    // Some hosts don't support GPU rendering props (OFX 1.4 and earlier)
+    try {
+      props.propSetString(kOfxImageEffectPropOpenCLRenderSupported, "true");
+      p_Desc.setSupportsOpenCLRender(true);
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - OpenCL support enabled");
+    } catch (const std::exception& e) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - OpenCL properties not supported by host (expected for OFX 1.4 hosts): %s", e.what());
+    } catch (...) {
+      OFX::Log::print("[FadedBalancerUnified] Factory::describe() - OpenCL properties not supported by host (expected for OFX 1.4 hosts)");
+    }
 #endif
-    
+
+    // TODO: Add OFX 1.5.1 support when updating OFX headers
+    // OFX 1.5.1 (November 2025) introduced kOfxImageEffectPropCPURenderSupported
+    // to explicitly declare CPU rendering capability. This will be added when
+    // the project upgrades to OFX 1.5.1 headers. For now, CPU support is implicit
+    // as the plugin always provides a CPU fallback.
+
     OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Plugin description completed");
   }
 
