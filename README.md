@@ -4,6 +4,7 @@
 ![DCTL Parity](https://img.shields.io/badge/DCTL%20Parity-v1.6.0%20✅-brightgreen)
 ![OFX Certified](https://img.shields.io/badge/OFX%201.4-Certified%20✅-blue)
 ![Production](https://img.shields.io/badge/DaVinci%20Resolve-Verified%20✅-brightgreen)
+![Hosts](https://img.shields.io/badge/Hosts-Phoenix%20%7C%20Vegas%20Pro%20%7C%20Resolve-brightgreen)
 ![Builds](https://img.shields.io/badge/builds-Unified%20Multi--GPU-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -232,6 +233,8 @@ The unified plugin automatically picks the fastest available backend on your sys
 
 **Host Application Support:**
 - ✅ DaVinci Resolve 18+ (Primary target, **production verified**)
+- ✅ Phoenix (Verified - plugin recognition working)
+- ✅ Vegas Pro 23+ (Verified - plugin recognition working)
 - ✅ Natron 2.3+ (OFX 1.4 compatible)
 - ✅ Nuke 13+ (OFX support required)
 - ✅ OFX 1.4 compliant - works with all major OFX hosts
