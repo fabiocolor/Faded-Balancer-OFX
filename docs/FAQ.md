@@ -181,6 +181,8 @@
 >
 > Faded Balancer Pro works in any OFX-compatible host:
 > - ✅ DaVinci Resolve 18+ (Primary target, fully tested)
+> - ✅ Phoenix (Verified - plugin recognition working)
+> - ✅ Vegas Pro 23+ (Verified - plugin recognition working)
 > - ✅ Natron 2.3+
 > - ✅ Nuke 13+ (OFX support required)
 > - ✅ Other OFX hosts (varying compatibility)

@@ -17,7 +17,7 @@
 // PLUGIN METADATA
 ////////////////////////////////////////////////////////////////////////////////
 
-#define kPluginGrouping "FabioColor"
+#define kPluginGrouping "Fabio Color/Faded Balancer"
 #define kPluginVersionMajor 1
 #define kPluginVersionMinor 6
 

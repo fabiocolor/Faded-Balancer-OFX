@@ -141,7 +141,29 @@ if(APPLE)
       VERBATIM)
   endif()
   
-  # Intentionally avoid Info.plist/PkgInfo as some hosts (Resolve) may ignore plugins with these present
+  # Info.plist generation for macOS (required by OFX spec, but Resolve may ignore plugins with it)
+  # Make it optional via CMake option to maintain Resolve compatibility
+  # Note: OFX spec requires Info.plist for macOS, but DaVinci Resolve has a quirk where it ignores plugins with Info.plist
+  option(ENABLE_MACOS_INFO_PLIST "Generate Info.plist for macOS bundle (required by OFX spec, but may cause Resolve to ignore plugin)" OFF)
+  
+  if(ENABLE_MACOS_INFO_PLIST)
+    set(PLUGIN_NAME "FadedBalancerPro")
+    set(PLUGIN_EXE "FadedBalancerPro.ofx")
+    set(BUNDLE_IDENTIFIER "com.fabiocolor.FadedBalancer")
+    set(BUNDLE_SIGNATURE "????")
+    set(PLUGIN_VERSION "1.6.0")
+    
+    configure_file(
+      "${CMAKE_SOURCE_DIR}/Info.plist.in"
+      "${BUNDLE_CONTENTS_DIR}/Info.plist"
+      @ONLY
+    )
+    message(STATUS "Info.plist will be generated for macOS (may affect Resolve compatibility)")
+  else()
+    # Intentionally avoid Info.plist/PkgInfo as some hosts (Resolve) may ignore plugins with these present
+    message(STATUS "Info.plist NOT generated for macOS (Resolve compatibility mode)")
+  endif()
+  
   add_custom_command(TARGET FadedBalancerPro POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BUNDLE_CONTENTS_DIR}"
     VERBATIM)
@@ -172,6 +194,9 @@ elseif(WIN32)
       VERBATIM)
   endif()
 
+  # Info.plist is NOT required for Windows according to OFX spec (OSX only)
+  # Edge Hair Removal works without it, so we follow the same pattern
+
 elseif(UNIX AND NOT APPLE)
   # Linux bundle structure
   set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
@@ -192,4 +217,6 @@ elseif(UNIX AND NOT APPLE)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl" "${BUNDLE_LINUX_DIR}/FadedBalancerOpenCL.cl"
       VERBATIM)
   endif()
+
+  # Info.plist is NOT required for Linux according to OFX spec (OSX only)
 endif()

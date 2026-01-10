@@ -61,7 +61,7 @@
 #endif
 
 #define kPluginName "FadedBalancerPro"
-#define kPluginGrouping "FabioColor"
+#define kPluginGrouping "Fabio Color/Faded Balancer"
 #define kPluginDescription                                                     \
   "Professional film restoration for chromogenic dye fading correction.\n"     \
   "Automatically uses best available GPU: CUDA, Metal, or OpenCL. "            \
@@ -2531,6 +2531,11 @@ using namespace OFX;
 class FadedBalancerCUDAFactory
     : public PluginFactoryHelper<FadedBalancerCUDAFactory> {
 public:
+  // Constructor that accepts ID and version (matching Edge Hair Removal pattern for better host compatibility)
+  FadedBalancerCUDAFactory(const std::string& id, unsigned int verMaj, unsigned int verMin)
+      : PluginFactoryHelper<FadedBalancerCUDAFactory>(id, verMaj, verMin) {}
+  
+  // Default constructor for backward compatibility (uses constants)
   FadedBalancerCUDAFactory()
       : PluginFactoryHelper<FadedBalancerCUDAFactory>(
             kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor) {}
@@ -3351,7 +3356,9 @@ void OFX::Plugin::getPluginIDs(OFX::PluginFactoryArray &p_FactoryArray) {
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Plugin ID: %s", kPluginIdentifier);
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Version: %d.%d", kPluginVersionMajor, kPluginVersionMinor);
   
-  static FadedBalancerCUDAFactory p_Factory;
+  // Instantiate factory with explicit ID and version (matching Edge Hair Removal pattern)
+  // This ensures proper initialization order and compatibility with all hosts
+  static FadedBalancerCUDAFactory p_Factory(kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor);
   p_FactoryArray.push_back(&p_Factory);
   
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Factory registered, plugin discovery completed");

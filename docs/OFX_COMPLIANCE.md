@@ -12,7 +12,9 @@
 - ✅ Plugin ID: `com.fabiocolor.FadedBalancer`
 - ✅ Version: Major 1, Minor 6
 - ✅ Factory class: `FadedBalancerCUDAFactory` with proper factory pattern
+- ✅ Factory instantiation: Explicit ID/version parameters (compatible with all hosts including Phoenix/Vegas Pro)
 - ✅ `getPluginIDs()` implementation: Correctly pushes factory to array
+- ✅ Bundle structure: Windows/Linux bundles without Info.plist (per OFX spec - Info.plist is macOS-only)
 
 ### Plugin Properties
 - ✅ Single instance: `false` (allows multiple instances)
