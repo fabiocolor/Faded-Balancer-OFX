@@ -1975,6 +1975,10 @@ private:
 
 using namespace OFX;
 
+namespace {
+  bool isPhoenixOrVegas();
+}
+
 FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     : ImageEffect(p_Handle) {
   // Ensure logging is initialized (may have been initialized in getPluginIDs or load)
@@ -2111,6 +2115,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   } else {
     OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters not available (may be unsupported by host)");
   }
+
   
   OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction completed successfully");
 }
@@ -2648,6 +2653,7 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     OFX::Log::print("[FadedBalancerUnified] changedParam: Ignoring change during template application");
     return;
   }
+
   // Handle save preset button (only if template parameters are available)
   if (p_ParamName == "saveTemplate") {
     if (!_saveTemplateName || !_saveTemplate) {
@@ -3118,83 +3124,56 @@ public:
     dstClip->setSupportsTiles(kSupportsTiles);
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Output clip defined (RGBA, RGB)");
 
-    OFX::PageParamDescriptor *page = p_Desc.definePageParam("Controls");
-    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Controls page created, starting parameter definitions");
+    // Host-adaptive UI: Phoenix/Vegas uses simplified single-page layout
+    bool usePhoenixLayout = isPhoenixOrVegas();
 
-    // Host-adaptive UI: Create groups for Phoenix/Vegas Pro
-    bool useGroups = isPhoenixOrVegas();
-    OFX::GroupParamDescriptor *groupPrimary = nullptr;
-    OFX::GroupParamDescriptor *groupGlobal = nullptr;
-    OFX::GroupParamDescriptor *groupRed = nullptr;
-    OFX::GroupParamDescriptor *groupGreen = nullptr;
-    OFX::GroupParamDescriptor *groupBlue = nullptr;
-    OFX::GroupParamDescriptor *groupMixing = nullptr;
-    OFX::GroupParamDescriptor *groupAdvanced = nullptr;
-    OFX::GroupParamDescriptor *groupPresets = nullptr;
+    OFX::PageParamDescriptor *page = nullptr;
+    OFX::PageParamDescriptor *currentPage = nullptr;
 
-    if (useGroups) {
-      OFX::Log::print("[FadedBalancerUnified] describeInContext: Creating grouped UI for Phoenix/Vegas");
+    // All hosts: Single page (Phoenix doesn't support multi-page well)
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Creating single page layout");
+    page = p_Desc.definePageParam("Controls");
+    currentPage = page;
 
-      groupPrimary = p_Desc.defineGroupParam("groupPrimary");
-      groupPrimary->setLabels("Primary Controls", "Primary Controls", "Primary Controls");
-      groupPrimary->setHint("Main correction and preview controls");
-      groupPrimary->setOpen(true); // Expanded by default
-      page->addChild(*groupPrimary);
-
-      groupGlobal = p_Desc.defineGroupParam("groupGlobal");
-      groupGlobal->setLabels("Global Color", "Global Color", "Global Color");
-      groupGlobal->setHint("Global LGGO adjustments applied to all channels");
-      groupGlobal->setOpen(false); // Collapsed by default
-      page->addChild(*groupGlobal);
-
-      groupRed = p_Desc.defineGroupParam("groupRed");
-      groupRed->setLabels("Red Channel", "Red Channel", "Red Channel");
-      groupRed->setHint("Per-channel LGGO and mixing for Red");
-      groupRed->setOpen(false);
-      page->addChild(*groupRed);
-
-      groupGreen = p_Desc.defineGroupParam("groupGreen");
-      groupGreen->setLabels("Green Channel", "Green Channel", "Green Channel");
-      groupGreen->setHint("Per-channel LGGO and mixing for Green");
-      groupGreen->setOpen(false);
-      page->addChild(*groupGreen);
-
-      groupBlue = p_Desc.defineGroupParam("groupBlue");
-      groupBlue->setLabels("Blue Channel", "Blue Channel", "Blue Channel");
-      groupBlue->setHint("Per-channel LGGO and mixing for Blue");
-      groupBlue->setOpen(false);
-      page->addChild(*groupBlue);
-
-      groupMixing = p_Desc.defineGroupParam("groupMixing");
-      groupMixing->setLabels("Channel Mixing", "Channel Mixing", "Channel Mixing");
-      groupMixing->setHint("Cross-channel mixing matrix");
-      groupMixing->setOpen(false);
-      page->addChild(*groupMixing);
-
-      groupAdvanced = p_Desc.defineGroupParam("groupAdvanced");
-      groupAdvanced->setLabels("Advanced Operations", "Advanced Operations", "Advanced Operations");
-      groupAdvanced->setHint("Channel operations, replacement, and analysis");
-      groupAdvanced->setOpen(false);
-      page->addChild(*groupAdvanced);
-
-      groupPresets = p_Desc.defineGroupParam("groupPresets");
-      groupPresets->setLabels("Presets", "Presets", "Presets");
-      groupPresets->setHint("Load and save correction presets");
-      groupPresets->setOpen(true); // Expanded for easy access
-      page->addChild(*groupPresets);
-
-      OFX::Log::print("[FadedBalancerUnified] describeInContext: Created 8 groups for Phoenix/Vegas UI");
-    } else {
-      OFX::Log::print("[FadedBalancerUnified] describeInContext: Using flat UI for Resolve/other hosts");
-    }
-
-    auto addToGroup = [&](OFX::ParamDescriptor *param, OFX::GroupParamDescriptor *group) {
-      if (useGroups && group) {
-        group->addChild(*param);
-      } else {
-        page->addChild(*param);
+    auto addToPage = [&](OFX::ParamDescriptor *param) {
+      if (currentPage) {
+        currentPage->addChild(*param);
       }
     };
+
+    auto setPhoenixLabel = [&](OFX::ParamDescriptor *param, const char *label) {
+      if (usePhoenixLayout) {
+        param->setLabels(label, label, label);
+      }
+    };
+
+    // Helper to hide unwanted parameters in Phoenix mode
+    auto hideInPhoenix = [&](OFX::ParamDescriptor *param) {
+      if (usePhoenixLayout) {
+        param->setIsSecret(true);
+      }
+      addToPage(param); // Always add to page, even if hidden
+    };
+
+    // Helper to add section labels (only in Phoenix for visual organization)
+    int sectionCounter = 0;
+    auto addSectionLabel = [&](const char *label) {
+      if (usePhoenixLayout) {
+        std::string paramName = "sectionLabel" + std::to_string(sectionCounter++);
+        OFX::StringParamDescriptor *param = p_Desc.defineStringParam(paramName);
+        param->setLabels(label, label, label);
+        param->setScriptName(paramName);
+        param->setStringType(OFX::eStringTypeLabel);
+        param->setEnabled(false);
+        addToPage(param);
+      }
+    };
+
+    // ========== MAIN PAGE ==========
+    // Primary controls: Fade Correction, Channel Preview
+
+    // Section 1: Main Controls
+    addSectionLabel("--- MAIN CONTROLS ---");
 
     // Main controls
     {
@@ -3203,14 +3182,17 @@ public:
       param->setLabels("✨ Fade Correction", "✨ Fade Correction",
                        "✨ Fade Correction");
       param->setScriptName("fadeCorrection");
+      setPhoenixLabel(param, "Fade");
       param->setHint("Restore contrast & color fade");
       param->setDefault(0.0);
       param->setRange(0.0, 1.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupPrimary);
+      addToPage(param);
     }
+
+    // Continue on Main page - mixing controls
 
     // Enhanced mixing controls (new in v1.6.0)
     {
@@ -3219,13 +3201,14 @@ public:
       param->setLabels("🎭 Mixing Shadows", "🎭 Mixing Shadows",
                        "🎭 Mixing Shadows");
       param->setScriptName("mixingShadowsStrength");
+      setPhoenixLabel(param, "Mix Shadows");
       param->setHint("Apply darken/lighten only in shadows");
       param->setDefault(1.0);
       param->setRange(0.0, 1.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
 
     {
@@ -3234,13 +3217,14 @@ public:
       param->setLabels("🎭 Mixing Highlights", "🎭 Mixing Highlights",
                        "🎭 Mixing Highlights");
       param->setScriptName("mixingHighlightsStrength");
+      setPhoenixLabel(param, "Mix Highlights");
       param->setHint("Apply darken/lighten only in highlights");
       param->setDefault(1.0);
       param->setRange(0.0, 1.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
 
     {
@@ -3249,13 +3233,14 @@ public:
       param->setLabels("🎭 Donor Luminance", "🎭 Donor Luminance",
                        "🎭 Donor Luminance");
       param->setScriptName("donorLuminanceAdjust");
+      setPhoenixLabel(param, "Donor Luma");
       param->setHint("Adjust brightness of donor channel before mixing");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
 
     // Channel Isolation (new in v1.6.0)
@@ -3265,29 +3250,31 @@ public:
       param->setLabels("👁️ Channel Preview", "👁️ Channel Preview",
                        "Channel Preview");
       param->setScriptName("channelIsolation");
+      setPhoenixLabel(param, "Channel Preview");
       param->appendOption("Normal");
       param->appendOption("Red Only");
       param->appendOption("Green Only");
       param->appendOption("Blue Only");
       param->setDefault(0);
       param->setHint("Isolate single channel for preview");
-      addToGroup(param, groupPrimary);
+      addToPage(param);
     }
 
-    // Global controls
+    // Global controls - HIDE IN PHOENIX (user doesn't need these)
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("globalOffset");
       param->setLabels("🌐 Global Offset", "🌐 Global Offset",
                        "🌐 Global Offset");
       param->setScriptName("globalOffset");
+      setPhoenixLabel(param, "Global Offset");
       param->setHint("Raise or lower whole image");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGlobal);
+      hideInPhoenix(param); // Hide in Phoenix but show in other hosts
     }
 
     {
@@ -3296,13 +3283,14 @@ public:
       param->setLabels("🌑 Global Shadows", "🌑 Global Shadows",
                        "🌑 Global Shadows");
       param->setScriptName("globalShadows");
+      setPhoenixLabel(param, "Global Shadows");
       param->setHint("Lift or deepen shadows");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGlobal);
+      hideInPhoenix(param);
     }
 
     {
@@ -3311,13 +3299,14 @@ public:
       param->setLabels("🌓 Global Midtones", "🌓 Global Midtones",
                        "🌓 Global Midtones");
       param->setScriptName("globalMidtones");
+      setPhoenixLabel(param, "Global Midtones");
       param->setHint("Adjust mid contrast");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGlobal);
+      hideInPhoenix(param);
     }
 
     {
@@ -3326,13 +3315,14 @@ public:
       param->setLabels("🌕 Global Highlights", "🌕 Global Highlights",
                        "🌕 Global Highlights");
       param->setScriptName("globalHighlights");
+      setPhoenixLabel(param, "Global Highlights");
       param->setHint("Lift or tame highlights");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGlobal);
+      hideInPhoenix(param);
     }
 
     {
@@ -3341,49 +3331,60 @@ public:
       param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance",
                        "⚖️ Preserve Luminance");
       param->setScriptName("preserveLuminance");
+      setPhoenixLabel(param, "Preserve Luma");
       param->setHint("Keep overall brightness");
       param->setDefault(false);
-      addToGroup(param, groupPrimary);
+      hideInPhoenix(param);
     }
 
+    // ========== CHANNELS PAGE ==========
+    // All RGB channel controls (Red, Green, Blue)
+
+    // Section 2: RGB Channels
+    addSectionLabel("--- RGB CHANNELS ---");
+
     // Red channel controls
+    // Red Offset - HIDE IN PHOENIX (user doesn't use this)
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redOffset");
       param->setLabels("🔴 Red Offset", "🔴 Red Offset", "🔴 Red Offset");
       param->setScriptName("redOffset");
+      setPhoenixLabel(param, "Red Offset");
       param->setHint("Shift red overall");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupRed);
+      hideInPhoenix(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redShadows");
       param->setLabels("🔴 Red Shadows", "🔴 Red Shadows", "🔴 Red Shadows");
       param->setScriptName("redShadows");
+      setPhoenixLabel(param, "Red Shadows");
       param->setHint("Correct red in shadows");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupRed);
+      addToPage(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redMidtones");
       param->setLabels("🔴 Red Midtones", "🔴 Red Midtones", "🔴 Red Midtones");
       param->setScriptName("redMidtones");
+      setPhoenixLabel(param, "Red Midtones");
       param->setHint("Compress / expand red mids");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupRed);
+      addToPage(param);
     }
 
     {
@@ -3392,27 +3393,32 @@ public:
       param->setLabels("🔴 Red Highlights", "🔴 Red Highlights",
                        "🔴 Red Highlights");
       param->setScriptName("redHighlights");
+      setPhoenixLabel(param, "Red Highlights");
       param->setHint("Adjust red in highlights");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupRed);
+      addToPage(param);
     }
 
+    // Continue on Channels page - green channel
+
     // Green channel controls
+    // Green Offset - HIDE IN PHOENIX (user doesn't use this)
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("greenOffset");
       param->setLabels("🟢 Green Offset", "🟢 Green Offset", "🟢 Green Offset");
       param->setScriptName("greenOffset");
+      setPhoenixLabel(param, "Green Offset");
       param->setHint("Shift green overall");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGreen);
+      hideInPhoenix(param);
     }
 
     {
@@ -3421,13 +3427,14 @@ public:
       param->setLabels("🟢 Green Shadows", "🟢 Green Shadows",
                        "🟢 Green Shadows");
       param->setScriptName("greenShadows");
+      setPhoenixLabel(param, "Green Shadows");
       param->setHint("Correct green in shadows");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGreen);
+      addToPage(param);
     }
 
     {
@@ -3436,13 +3443,14 @@ public:
       param->setLabels("🟢 Green Midtones", "🟢 Green Midtones",
                        "🟢 Green Midtones");
       param->setScriptName("greenMidtones");
+      setPhoenixLabel(param, "Green Midtones");
       param->setHint("Adjust green mids");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGreen);
+      addToPage(param);
     }
 
     {
@@ -3451,40 +3459,46 @@ public:
       param->setLabels("🟢 Green Highlights", "🟢 Green Highlights",
                        "🟢 Green Highlights");
       param->setScriptName("greenHighlights");
+      setPhoenixLabel(param, "Green Highlights");
       param->setHint("Adjust green highlights");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupGreen);
+      addToPage(param);
     }
 
+    // Continue on Channels page - blue channel
+
     // Blue channel controls
+    // Blue Offset - HIDE IN PHOENIX (user doesn't use this)
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("blueOffset");
       param->setLabels("🔵 Blue Offset", "🔵 Blue Offset", "🔵 Blue Offset");
       param->setScriptName("blueOffset");
+      setPhoenixLabel(param, "Blue Offset");
       param->setHint("Shift blue overall");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupBlue);
+      hideInPhoenix(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("blueShadows");
       param->setLabels("🔵 Blue Shadows", "🔵 Blue Shadows", "🔵 Blue Shadows");
       param->setScriptName("blueShadows");
+      setPhoenixLabel(param, "Blue Shadows");
       param->setHint("Correct blue in shadows");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupBlue);
+      addToPage(param);
     }
 
     {
@@ -3493,13 +3507,14 @@ public:
       param->setLabels("🔵 Blue Midtones", "🔵 Blue Midtones",
                        "🔵 Blue Midtones");
       param->setScriptName("blueMidtones");
+      setPhoenixLabel(param, "Blue Midtones");
       param->setHint("Adjust blue mids");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupBlue);
+      addToPage(param);
     }
 
     {
@@ -3508,14 +3523,21 @@ public:
       param->setLabels("🔵 Blue Highlights", "🔵 Blue Highlights",
                        "🔵 Blue Highlights");
       param->setScriptName("blueHighlights");
+      setPhoenixLabel(param, "Blue Highlights");
       param->setHint("Adjust blue highlights");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupBlue);
+      addToPage(param);
     }
+
+    // ========== MIXING PAGE ==========
+    // Channel mixing matrix and operations
+
+    // Section 3: Channel Operations
+    addSectionLabel("--- CHANNEL OPERATIONS ---");
 
     // v1.5.0 Channel Mixer - RGB matrix for highlight recovery
     {
@@ -3523,26 +3545,28 @@ public:
           p_Desc.defineDoubleParam("redOutGreenIn");
       param->setLabels("🔴📈 Red from G", "🔴📈 Red from G", "🔴📈 Red from G");
       param->setScriptName("redOutGreenIn");
+      setPhoenixLabel(param, "Red from G");
       param->setHint("Boost red highlights using green");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("redOutBlueIn");
       param->setLabels("🔴📈 Red from B", "🔴📈 Red from B", "🔴📈 Red from B");
       param->setScriptName("redOutBlueIn");
+      setPhoenixLabel(param, "Red from B");
       param->setHint("Boost red highlights using blue");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3550,13 +3574,14 @@ public:
       param->setLabels("🟢📈 Green from R", "🟢📈 Green from R",
                        "🟢📈 Green from R");
       param->setScriptName("greenOutRedIn");
+      setPhoenixLabel(param, "Green from R");
       param->setHint("Boost green highlights using red");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3564,13 +3589,14 @@ public:
       param->setLabels("🟢📈 Green from B", "🟢📈 Green from B",
                        "🟢📈 Green from B");
       param->setScriptName("greenOutBlueIn");
+      setPhoenixLabel(param, "Green from B");
       param->setHint("Boost green highlights using blue");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3578,13 +3604,14 @@ public:
       param->setLabels("🔵📈 Blue from R", "🔵📈 Blue from R",
                        "🔵📈 Blue from R");
       param->setScriptName("blueOutRedIn");
+      setPhoenixLabel(param, "Blue from R");
       param->setHint("Boost blue highlights using red");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3592,14 +3619,18 @@ public:
       param->setLabels("🔵📈 Blue from G", "🔵📈 Blue from G",
                        "🔵📈 Blue from G");
       param->setScriptName("blueOutGreenIn");
+      setPhoenixLabel(param, "Blue from G");
       param->setHint("Boost blue highlights using green");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToGroup(param, groupMixing);
+      addToPage(param);
     }
+
+    // ========== ADVANCED PAGE ==========
+    // Darken/Lighten, Replace, Channel Removal, Cineon
 
     // Channel mixing controls
     {
@@ -3607,12 +3638,13 @@ public:
           p_Desc.defineChoiceParam("redDarkenWith");
       param->setLabels("🔴🌙 Red Darken", "🔴🌙 Red Darken", "🔴🌙 Red Darken");
       param->setScriptName("redDarkenWith");
+      setPhoenixLabel(param, "Red Darken");
       param->appendOption("None");
       param->appendOption("With Green");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Red takes darker value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3620,12 +3652,13 @@ public:
           p_Desc.defineChoiceParam("redLightenWith");
       param->setLabels("🔴☀️ Red Lighten", "🔴☀️ Red Lighten", "🔴☀️ Red Lighten");
       param->setScriptName("redLightenWith");
+      setPhoenixLabel(param, "Red Lighten");
       param->appendOption("None");
       param->appendOption("With Green");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Red takes lighter value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3634,12 +3667,13 @@ public:
       param->setLabels("🟢🌙 Green Darken", "🟢🌙 Green Darken",
                        "🟢🌙 Green Darken");
       param->setScriptName("greenDarkenWith");
+      setPhoenixLabel(param, "Green Darken");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Green takes darker value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3648,12 +3682,13 @@ public:
       param->setLabels("🟢☀️ Green Lighten", "🟢☀️ Green Lighten",
                        "🟢☀️ Green Lighten");
       param->setScriptName("greenLightenWith");
+      setPhoenixLabel(param, "Green Lighten");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Green takes lighter value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3662,12 +3697,13 @@ public:
       param->setLabels("🔵🌙 Blue Darken", "🔵🌙 Blue Darken",
                        "🔵🌙 Blue Darken");
       param->setScriptName("blueDarkenWith");
+      setPhoenixLabel(param, "Blue Darken");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Blue takes darker value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3676,12 +3712,13 @@ public:
       param->setLabels("🔵☀️ Blue Lighten", "🔵☀️ Blue Lighten",
                        "🔵☀️ Blue Lighten");
       param->setScriptName("blueLightenWith");
+      setPhoenixLabel(param, "Blue Lighten");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Blue takes lighter value");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     // Channel operations
@@ -3690,12 +3727,13 @@ public:
           p_Desc.defineChoiceParam("copyRedSource");
       param->setLabels("🔴↔ Replace Red", "🔴↔ Replace Red", "🔴↔ Replace Red");
       param->setScriptName("copyRedSource");
+      setPhoenixLabel(param, "Replace Red");
       param->appendOption("None");
       param->appendOption("With Green");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Copy other channel into red");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3704,12 +3742,13 @@ public:
       param->setLabels("🟢↔ Replace Green", "🟢↔ Replace Green",
                        "🟢↔ Replace Green");
       param->setScriptName("copyGreenSource");
+      setPhoenixLabel(param, "Replace Green");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Copy other channel into green");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3718,12 +3757,13 @@ public:
       param->setLabels("🔵↔ Replace Blue", "🔵↔ Replace Blue",
                        "🔵↔ Replace Blue");
       param->setScriptName("copyBlueSource");
+      setPhoenixLabel(param, "Replace Blue");
       param->appendOption("None");
       param->appendOption("With Red");
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Copy other channel into blue");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
     {
@@ -3732,6 +3772,7 @@ public:
       param->setLabels("🗑️ Channel Removal", "🗑️ Channel Removal",
                        "🗑️ Channel Removal");
       param->setScriptName("channelRemovalMode");
+      setPhoenixLabel(param, "Channel Removal");
       param->appendOption("None");
       param->appendOption("Remove Red");
       param->appendOption("Remove Green");
@@ -3739,25 +3780,31 @@ public:
       param->appendOption("Remove All");
       param->setDefault(0);
       param->setHint("Mute channel(s) for check");
-      addToGroup(param, groupAdvanced);
+      addToPage(param);
     }
 
+    // Output to Cineon - HIDE IN PHOENIX (user doesn't use this)
     {
       OFX::BooleanParamDescriptor *param =
           p_Desc.defineBooleanParam("outputToCineon");
       param->setLabels("🎞️ Output to Cineon Log", "🎞️ Output to Cineon Log",
                        "🎞️ Output to Cineon Log");
       param->setScriptName("outputToCineon");
+      setPhoenixLabel(param, "Cineon Output");
       param->setHint("View in Cineon log space");
       param->setDefault(false);
-      addToGroup(param, groupAdvanced);
+      hideInPhoenix(param);
     }
+
+    // ========== PRESETS PAGE ==========
+    // Preset selection and management
 
     // Presets Section (grouped together at bottom)
     // Preset selector - Includes built-in presets and custom presets
     {
       OFX::ChoiceParamDescriptor *param = p_Desc.defineChoiceParam("presetMode");
       param->setLabels("🎨 Preset", "🎨 Preset", "🎨 Preset");
+      setPhoenixLabel(param, "Preset");
       param->appendOption("Custom"); // Index 0 - Custom (user-modified settings)
       param->appendOption("None");
       param->appendOption("Red Compress Mid");
@@ -3787,7 +3834,7 @@ public:
 
       param->setDefault(1); // Default to "None" (was 0, now 1 since Custom is 0)
       param->setHint("Select a preset. Built-in presets and custom saved presets are listed together.");
-      addToGroup(param, groupPresets);
+      addToPage(param);
     }
 
     // Preset Management Section
@@ -3796,10 +3843,11 @@ public:
           p_Desc.defineStringParam("saveTemplateName");
       param->setLabels("💾 Preset Name", "💾 Preset Name", "💾 Preset Name");
       param->setScriptName("saveTemplateName");
+      setPhoenixLabel(param, "Preset Name");
       param->setHint("Name for saving current settings as a custom preset");
       param->setDefault("");
       param->setStringType(OFX::eStringTypeSingleLine);
-      addToGroup(param, groupPresets);
+      addToPage(param);
     }
 
     {
@@ -3807,8 +3855,9 @@ public:
           p_Desc.definePushButtonParam("saveTemplate");
       param->setLabels("💾 Save Preset", "💾 Save Preset", "💾 Save Preset");
       param->setScriptName("saveTemplate");
+      setPhoenixLabel(param, "Save Preset");
       param->setHint("Save current settings as a custom preset. The preset will appear in the main Preset dropdown above after reloading the plugin.");
-      addToGroup(param, groupPresets);
+      addToPage(param);
     }
     
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - All parameters defined, context description completed");

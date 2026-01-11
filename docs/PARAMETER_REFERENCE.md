@@ -6,6 +6,8 @@
 
 This reference summarizes the Faded Balancer Pro controls. Exact ranges and defaults are shown in your host UI.
 
+**Phoenix/Vegas Pro UI:** The plugin automatically adapts for Phoenix/Vegas Pro with a streamlined single-page layout featuring section labels (Main Controls, RGB Channels, Channel Operations) for easier navigation. Advanced parameters (global controls, RGB offsets, Cineon output) are hidden in Phoenix but remain accessible in other hosts.
+
 ## Presets and Templates
 
 - Preset: Select one of the built-in film restoration presets
