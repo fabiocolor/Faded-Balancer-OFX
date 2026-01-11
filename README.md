@@ -55,7 +55,7 @@ Most color motion picture film uses a chromogenic process (like Kodak's Eastman 
   - See [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md) for details
 
 **Host Notes:**
-- **Phoenix/Vegas Pro:** Some versions do not provide GPU render properties; the plugin runs the CPU path in those hosts and still supports the full channel mixing and advanced operations pipeline. The UI switches to grouped sections for better visibility.
+- **Phoenix/Vegas Pro:** The plugin automatically adapts the UI for Phoenix/Vegas Pro with a streamlined single-page layout. Essential parameters (fade correction, RGB channels, mixing controls, channel operations, presets) are visible, while advanced parameters (global controls, RGB offsets, Cineon output) are hidden but remain functional. Section labels organize the interface for easier navigation.
 
 **✅ Verified Parity**: Produces identical output with the same processing pipeline as the [DCTL reference](https://github.com/fabiocolor/Faded-Balancer-DCTL).
 
