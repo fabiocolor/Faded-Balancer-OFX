@@ -3188,6 +3188,14 @@ public:
       OFX::Log::print("[FadedBalancerUnified] describeInContext: Using flat UI for Resolve/other hosts");
     }
 
+    auto addToGroup = [&](OFX::ParamDescriptor *param, OFX::GroupParamDescriptor *group) {
+      if (useGroups && group) {
+        group->addChild(*param);
+      } else {
+        page->addChild(*param);
+      }
+    };
+
     // Main controls
     {
       OFX::DoubleParamDescriptor *param =
@@ -3201,7 +3209,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupPrimary);
     }
 
     // Enhanced mixing controls (new in v1.6.0)
@@ -3217,7 +3225,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
 
     {
@@ -3232,7 +3240,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
 
     {
@@ -3247,7 +3255,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
 
     // Channel Isolation (new in v1.6.0)
@@ -3263,7 +3271,7 @@ public:
       param->appendOption("Blue Only");
       param->setDefault(0);
       param->setHint("Isolate single channel for preview");
-      page->addChild(*param);
+      addToGroup(param, groupPrimary);
     }
 
     // Global controls
@@ -3279,7 +3287,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGlobal);
     }
 
     {
@@ -3294,7 +3302,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGlobal);
     }
 
     {
@@ -3309,7 +3317,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGlobal);
     }
 
     {
@@ -3324,7 +3332,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGlobal);
     }
 
     {
@@ -3335,7 +3343,7 @@ public:
       param->setScriptName("preserveLuminance");
       param->setHint("Keep overall brightness");
       param->setDefault(false);
-      page->addChild(*param);
+      addToGroup(param, groupPrimary);
     }
 
     // Red channel controls
@@ -3349,7 +3357,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupRed);
     }
 
     {
@@ -3362,7 +3370,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupRed);
     }
 
     {
@@ -3375,7 +3383,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupRed);
     }
 
     {
@@ -3390,7 +3398,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupRed);
     }
 
     // Green channel controls
@@ -3404,7 +3412,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGreen);
     }
 
     {
@@ -3419,7 +3427,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGreen);
     }
 
     {
@@ -3434,7 +3442,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGreen);
     }
 
     {
@@ -3449,7 +3457,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupGreen);
     }
 
     // Blue channel controls
@@ -3463,7 +3471,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupBlue);
     }
 
     {
@@ -3476,7 +3484,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupBlue);
     }
 
     {
@@ -3491,7 +3499,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupBlue);
     }
 
     {
@@ -3506,7 +3514,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupBlue);
     }
 
     // v1.5.0 Channel Mixer - RGB matrix for highlight recovery
@@ -3521,7 +3529,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3534,7 +3542,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3548,7 +3556,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3562,7 +3570,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3576,7 +3584,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
     {
       OFX::DoubleParamDescriptor *param =
@@ -3590,7 +3598,7 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      page->addChild(*param);
+      addToGroup(param, groupMixing);
     }
 
     // Channel mixing controls
@@ -3604,7 +3612,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Red takes darker value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3617,7 +3625,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Red takes lighter value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3631,7 +3639,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Green takes darker value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3645,7 +3653,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Green takes lighter value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3659,7 +3667,7 @@ public:
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Blue takes darker value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3673,7 +3681,7 @@ public:
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Blue takes lighter value");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     // Channel operations
@@ -3687,7 +3695,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Copy other channel into red");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3701,7 +3709,7 @@ public:
       param->appendOption("With Blue");
       param->setDefault(0);
       param->setHint("Copy other channel into green");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3715,7 +3723,7 @@ public:
       param->appendOption("With Green");
       param->setDefault(0);
       param->setHint("Copy other channel into blue");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3731,7 +3739,7 @@ public:
       param->appendOption("Remove All");
       param->setDefault(0);
       param->setHint("Mute channel(s) for check");
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     {
@@ -3742,7 +3750,7 @@ public:
       param->setScriptName("outputToCineon");
       param->setHint("View in Cineon log space");
       param->setDefault(false);
-      page->addChild(*param);
+      addToGroup(param, groupAdvanced);
     }
 
     // Presets Section (grouped together at bottom)
@@ -3779,7 +3787,7 @@ public:
 
       param->setDefault(1); // Default to "None" (was 0, now 1 since Custom is 0)
       param->setHint("Select a preset. Built-in presets and custom saved presets are listed together.");
-      page->addChild(*param);
+      addToGroup(param, groupPresets);
     }
 
     // Preset Management Section
@@ -3791,7 +3799,7 @@ public:
       param->setHint("Name for saving current settings as a custom preset");
       param->setDefault("");
       param->setStringType(OFX::eStringTypeSingleLine);
-      page->addChild(*param);
+      addToGroup(param, groupPresets);
     }
 
     {
@@ -3800,7 +3808,7 @@ public:
       param->setLabels("💾 Save Preset", "💾 Save Preset", "💾 Save Preset");
       param->setScriptName("saveTemplate");
       param->setHint("Save current settings as a custom preset. The preset will appear in the main Preset dropdown above after reloading the plugin.");
-      page->addChild(*param);
+      addToGroup(param, groupPresets);
     }
     
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - All parameters defined, context description completed");
