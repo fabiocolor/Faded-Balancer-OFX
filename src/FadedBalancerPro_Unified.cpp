@@ -3156,15 +3156,17 @@ public:
     };
 
     // Helper to add section labels (only in Phoenix for visual organization)
+    // Uses disabled boolean parameters as visual separators since Phoenix doesn't support string labels
     int sectionCounter = 0;
     auto addSectionLabel = [&](const char *label) {
       if (usePhoenixLayout) {
         std::string paramName = "sectionLabel" + std::to_string(sectionCounter++);
-        OFX::StringParamDescriptor *param = p_Desc.defineStringParam(paramName);
+        OFX::BooleanParamDescriptor *param = p_Desc.defineBooleanParam(paramName);
         param->setLabels(label, label, label);
         param->setScriptName(paramName);
-        param->setStringType(OFX::eStringTypeLabel);
+        param->setDefault(false);
         param->setEnabled(false);
+        param->setEvaluateOnChange(false);
         addToPage(param);
       }
     };
@@ -3189,74 +3191,6 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.0, 1.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      addToPage(param);
-    }
-
-    // Continue on Main page - mixing controls
-
-    // Enhanced mixing controls (new in v1.6.0)
-    {
-      OFX::DoubleParamDescriptor *param =
-          p_Desc.defineDoubleParam("mixingShadowsStrength");
-      param->setLabels("🎭 Mixing Shadows", "🎭 Mixing Shadows",
-                       "🎭 Mixing Shadows");
-      param->setScriptName("mixingShadowsStrength");
-      setPhoenixLabel(param, "Mix Shadows");
-      param->setHint("Apply darken/lighten only in shadows");
-      param->setDefault(1.0);
-      param->setRange(0.0, 1.0);
-      param->setIncrement(0.001);
-      param->setDisplayRange(0.0, 1.0);
-      param->setDoubleType(OFX::eDoubleTypeScale);
-      addToPage(param);
-    }
-
-    {
-      OFX::DoubleParamDescriptor *param =
-          p_Desc.defineDoubleParam("mixingHighlightsStrength");
-      param->setLabels("🎭 Mixing Highlights", "🎭 Mixing Highlights",
-                       "🎭 Mixing Highlights");
-      param->setScriptName("mixingHighlightsStrength");
-      setPhoenixLabel(param, "Mix Highlights");
-      param->setHint("Apply darken/lighten only in highlights");
-      param->setDefault(1.0);
-      param->setRange(0.0, 1.0);
-      param->setIncrement(0.001);
-      param->setDisplayRange(0.0, 1.0);
-      param->setDoubleType(OFX::eDoubleTypeScale);
-      addToPage(param);
-    }
-
-    {
-      OFX::DoubleParamDescriptor *param =
-          p_Desc.defineDoubleParam("donorLuminanceAdjust");
-      param->setLabels("🎭 Donor Luminance", "🎭 Donor Luminance",
-                       "🎭 Donor Luminance");
-      param->setScriptName("donorLuminanceAdjust");
-      setPhoenixLabel(param, "Donor Luma");
-      param->setHint("Adjust brightness of donor channel before mixing");
-      param->setDefault(1.0);
-      param->setRange(0.1, 3.0);
-      param->setIncrement(0.001);
-      param->setDisplayRange(0.1, 3.0);
-      param->setDoubleType(OFX::eDoubleTypeScale);
-      addToPage(param);
-    }
-
-    // Channel Isolation (new in v1.6.0)
-    {
-      OFX::ChoiceParamDescriptor *param =
-          p_Desc.defineChoiceParam("channelIsolation");
-      param->setLabels("👁️ Channel Preview", "👁️ Channel Preview",
-                       "Channel Preview");
-      param->setScriptName("channelIsolation");
-      setPhoenixLabel(param, "Channel Preview");
-      param->appendOption("Normal");
-      param->appendOption("Red Only");
-      param->appendOption("Green Only");
-      param->appendOption("Blue Only");
-      param->setDefault(0);
-      param->setHint("Isolate single channel for preview");
       addToPage(param);
     }
 
@@ -3322,18 +3256,6 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
-    }
-
-    {
-      OFX::BooleanParamDescriptor *param =
-          p_Desc.defineBooleanParam("preserveLuminance");
-      param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance",
-                       "⚖️ Preserve Luminance");
-      param->setScriptName("preserveLuminance");
-      setPhoenixLabel(param, "Preserve Luma");
-      param->setHint("Keep overall brightness");
-      param->setDefault(false);
       hideInPhoenix(param);
     }
 
@@ -3533,6 +3455,19 @@ public:
       addToPage(param);
     }
 
+    // Preserve Luminance - positioned after RGB channels, before RGB mixing
+    {
+      OFX::BooleanParamDescriptor *param =
+          p_Desc.defineBooleanParam("preserveLuminance");
+      param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance",
+                       "⚖️ Preserve Luminance");
+      param->setScriptName("preserveLuminance");
+      setPhoenixLabel(param, "Preserve Luma");
+      param->setHint("Keep overall brightness");
+      param->setDefault(false);
+      hideInPhoenix(param);
+    }
+
     // ========== MIXING PAGE ==========
     // Channel mixing matrix and operations
 
@@ -3625,6 +3560,55 @@ public:
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
       param->setDisplayRange(-2.0, 2.0);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      addToPage(param);
+    }
+
+    // Enhanced mixing controls (new in v1.6.0) - positioned after RGB mixing, before darken/lighten
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("mixingShadowsStrength");
+      param->setLabels("🎭 Mixing Shadows", "🎭 Mixing Shadows",
+                       "🎭 Mixing Shadows");
+      param->setScriptName("mixingShadowsStrength");
+      setPhoenixLabel(param, "Mix Shadows");
+      param->setHint("Apply darken/lighten only in shadows");
+      param->setDefault(1.0);
+      param->setRange(0.0, 1.0);
+      param->setIncrement(0.001);
+      param->setDisplayRange(0.0, 1.0);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      addToPage(param);
+    }
+
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("mixingHighlightsStrength");
+      param->setLabels("🎭 Mixing Highlights", "🎭 Mixing Highlights",
+                       "🎭 Mixing Highlights");
+      param->setScriptName("mixingHighlightsStrength");
+      setPhoenixLabel(param, "Mix Highlights");
+      param->setHint("Apply darken/lighten only in highlights");
+      param->setDefault(1.0);
+      param->setRange(0.0, 1.0);
+      param->setIncrement(0.001);
+      param->setDisplayRange(0.0, 1.0);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      addToPage(param);
+    }
+
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("donorLuminanceAdjust");
+      param->setLabels("🎭 Donor Luminance", "🎭 Donor Luminance",
+                       "🎭 Donor Luminance");
+      param->setScriptName("donorLuminanceAdjust");
+      setPhoenixLabel(param, "Donor Luma");
+      param->setHint("Adjust brightness of donor channel before mixing");
+      param->setDefault(1.0);
+      param->setRange(0.1, 3.0);
+      param->setIncrement(0.001);
+      param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
       addToPage(param);
     }
@@ -3794,6 +3778,23 @@ public:
       param->setHint("View in Cineon log space");
       param->setDefault(false);
       hideInPhoenix(param);
+    }
+
+    // Channel Isolation (new in v1.6.0) - placed at end so users can preview any setting's effect
+    {
+      OFX::ChoiceParamDescriptor *param =
+          p_Desc.defineChoiceParam("channelIsolation");
+      param->setLabels("👁️ Channel Preview", "👁️ Channel Preview",
+                       "Channel Preview");
+      param->setScriptName("channelIsolation");
+      setPhoenixLabel(param, "Channel Preview");
+      param->appendOption("Normal");
+      param->appendOption("Red Only");
+      param->appendOption("Green Only");
+      param->appendOption("Blue Only");
+      param->setDefault(0);
+      param->setHint("Isolate single channel for preview");
+      addToPage(param);
     }
 
     // ========== PRESETS PAGE ==========
