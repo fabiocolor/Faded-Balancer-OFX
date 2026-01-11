@@ -149,6 +149,7 @@ Basic OFX support with feature limitations.
 | Application | OFX Version | Notes | Status |
 |-------------|-------------|-------|--------|
 | **Vegas Pro** | 1.4 (limited) | CPU only, basic features | ✅ Core Features |
+| **Phoenix** | 1.4 (limited) | CPU path with full channel mixing/advanced operations | �o. Core Features |
 | **HitFilm** | 1.3-1.4 | OFX bridge | ⚠️ Basic Support |
 
 ---
