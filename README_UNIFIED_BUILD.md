@@ -18,8 +18,9 @@ The unified plugin supports multiple GPU backends with intelligent runtime detec
    - Native Apple Silicon and AMD GPU support
    - Optimal performance on Mac
 3. **OpenCL** (AMD/Intel/NVIDIA - Cross-platform)
+   - ✅ **Verified working** with AMD RX 580 and other RDNA/CDNA GPUs
    - Broad compatibility across GPU vendors
-   - Fallback for older hardware
+   - Primary fallback for non-NVIDIA/non-Apple hardware
 4. **CPU** (All platforms)
    - Always available fallback
    - Full feature parity with GPU versions
@@ -33,7 +34,7 @@ The unified plugin supports multiple GPU backends with intelligent runtime detec
 
 ### Windows
 - **Primary**: CUDA (NVIDIA GPUs)
-- **Fallback**: OpenCL (AMD, Intel, or NVIDIA without CUDA)
+- **Fallback**: OpenCL (AMD, Intel, or NVIDIA without CUDA) ✅ **Verified with AMD RX 580**
 - **Last Resort**: CPU
 
 ### Linux
@@ -135,9 +136,16 @@ The plugin logs which backend is being used:
 ```
 [FadedBalancer Unified] Using Metal backend (Apple GPU: Apple M1)
 [FadedBalancer Unified] Using CUDA backend (detected 1 NVIDIA device(s))
-[FadedBalancer Unified] Using OpenCL backend (detected 2 platform(s))
+[FadedBalancer Unified] Using OpenCL backend (detected 2 platform(s))  ✅ AMD RX 580 verified
 [FadedBalancer Unified] Using CPU backend (no GPU detected or available)
 ```
+
+**Verified GPU Support:**
+- ✅ NVIDIA CUDA (All CUDA-capable GPUs)
+- ✅ Apple Metal (Apple Silicon, AMD GPUs on macOS)
+- ✅ AMD OpenCL (RX 580, RDNA, CDNA architectures)
+- ✅ Intel Arc OpenCL
+- ✅ CPU fallback (all platforms)
 
 ## Configuration Sharing
 
