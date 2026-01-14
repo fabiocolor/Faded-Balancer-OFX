@@ -88,6 +88,7 @@ If you want to disable logging (not recommended during development):
 **First step: Check the log file!** Look for:
 - `[FadedBalancerUnified] getPluginIDs()` - If this appears, the plugin is being discovered
 - `[FadedBalancerUnified] Factory::load()` - If this appears, the plugin is loading
+- `[FadedBalancer Unified] Using <backend> backend` - Shows which GPU backend is active
 - Any `ERROR :` messages indicating what failed
 
 If the log file doesn't exist or shows errors:
@@ -96,6 +97,23 @@ If the log file doesn't exist or shows errors:
 - Restart the host application after installing
 - **Remove any deprecated standalone variants** (CPU-only, Metal-only, CUDA-only, OpenCL-only) to avoid conflicts
 - Ensure you're using the unified build: `FadedBalancerPro.ofx.bundle`
+
+### GPU Backend Not Detected
+
+If the plugin uses CPU fallback instead of your GPU:
+
+**For AMD GPUs (RX 500/580, RDNA/CDNA):**
+- Ensure AMD GPU drivers are installed with OpenCL support
+- Plugin will automatically detect and use OpenCL backend ✅
+- Verify in log file: `[FadedBalancer Unified] Using OpenCL backend`
+
+**For NVIDIA GPUs:**
+- Install CUDA Toolkit (v11.0 or higher)
+- Or rely on OpenCL fallback (if installed)
+
+**For Intel Arc/UHD GPUs:**
+- Install Intel Arc GPU drivers with OpenCL support
+- Check log file for `[FadedBalancer Unified] Using OpenCL backend` message
 
 Common paths:
 - macOS: `~/Library/OFX/Plugins/` or `/Library/OFX/Plugins/`
