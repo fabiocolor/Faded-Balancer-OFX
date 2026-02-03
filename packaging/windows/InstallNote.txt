@@ -1,5 +1,7 @@
 FadedBalancer Pro - Installer note
 
-If Windows SmartScreen appears when you run this installer, choose "More info" then "Run anyway". This is normal for unsigned software. The plugin is safe; signing may be available in a future paid version.
+This installer can install or uninstall the plugin. On the next screen, choose which you want to do.
 
-After installation, restart DaVinci Resolve (or your video application) to see the plugin.
+If Windows SmartScreen appears when you run it, choose "More info" then "Run anyway". This is normal for unsigned software. The plugin is safe; signing may be available in a future paid version.
+
+After finishing, restart DaVinci Resolve (or your video application) if it was open.

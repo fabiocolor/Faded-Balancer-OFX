@@ -13,32 +13,34 @@ This folder contains scripts to build **unsigned** installers for end users. Use
 
 ## Create installers
 
-### macOS
+### macOS (one package: Install or Uninstall)
 
 From repository root:
 
 ```bash
-./packaging/macos/create_pkg.sh [version]
+# Requires build first: ./build_unified_macos.sh --clean
+./packaging/macos/create_combined_pkg.sh [version]
 ```
 
 - `version` is optional; default is `1.6.0`.
-- Output: `packaging/macos/output/FadedBalancerPro-1.6.0-mac.pkg` (or the version you passed).
+- Output: `packaging/macos/output/FadedBalancerPro-1.6.0-mac.pkg`. User double-clicks it and chooses *Install* or *Uninstall* in the installer.
 
-### Windows
+### Windows (one .exe: Install or Uninstall)
 
 1. Build the plugin: `.\build_unified.ps1` (from repo root).
-2. Open the Inno Setup Compiler and load `packaging\windows\FadedBalancerPro.iss`, then compile.
-   - Or from command line (if `iscc` is in PATH):  
-     `iscc packaging\windows\FadedBalancerPro.iss`
-3. Output: `packaging\windows\output\FadedBalancerPro-1.6.0-win64.exe`.
+2. Compile `packaging\windows\FadedBalancerPro.iss` with Inno Setup (or `iscc packaging\windows\FadedBalancerPro.iss`).
+3. Output: `FadedBalancerPro-1.6.0-win64.exe`. User runs it and chooses *Install* or *Uninstall* on the first page.
 
-Update `MyAppVersion` in `FadedBalancerPro.iss` when releasing a new version.
+Update `MyAppVersion` in the `.iss` when releasing a new version.
 
 ## Release
 
 1. Create a GitHub Release and attach:
-   - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg`
-   - **Windows:** `FadedBalancerPro-1.6.0-win64.exe`
-2. In the release notes, one line each: **Mac:** … .pkg | **Windows:** … .exe
+   - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg` (one file: Install or Uninstall)
+   - **Windows:** `FadedBalancerPro-1.6.0-win64.exe` (one file: Install or Uninstall)
+2. In the release notes: one line each for Mac and Windows; note that the same file installs or uninstalls.
+3. Add one line for security blocks:
 
-Users run the installer, then restart DaVinci Resolve (or their OFX host). If the system blocks the installer (unidentified developer / SmartScreen), the main README and docs explain how to allow it.
+   **If your Mac or Windows blocks the installer,** see [Install help](https://github.com/fabiocolor/Faded-Balancer-OFX/blob/main/docs/INSTALL_HELP.md) (two clicks).
+
+One package per platform: double-click, choose Install or Uninstall, enter password (Mac) or allow SmartScreen (Windows) once, then restart the video app if needed.

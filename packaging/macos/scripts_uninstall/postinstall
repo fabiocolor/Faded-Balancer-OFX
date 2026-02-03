@@ -1,0 +1,18 @@
+#!/bin/sh
+# Remove Faded Balancer Pro from system and all user OFX folders
+
+BUNDLE="FadedBalancerPro.ofx.bundle"
+
+# System path
+rm -rf "/Library/OFX/Plugins/$BUNDLE"
+
+# All user paths
+for user_plugins in /Users/*/Library/OFX/Plugins; do
+  [ -d "$user_plugins" ] || continue
+  rm -rf "$user_plugins/$BUNDLE"
+done
+
+# Remove marker file this pkg installed
+rm -f "/Library/OFX/Plugins/.FadedBalancerProUninstall"
+
+exit 0
