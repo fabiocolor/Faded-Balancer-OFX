@@ -1,6 +1,6 @@
-; FadedBalancer Pro - Inno Setup script (unsigned installer)
-; Build after compiling: run build_unified.ps1 first, then compile this script with iscc FadedBalancerPro.iss
-; Bundle is expected at: ..\..\build_unified\FadedBalancerPro.ofx.bundle
+; FadedBalancer Pro - Inno Setup script (unsigned): Install or Uninstall in one .exe
+; Build after compiling: run build_unified.ps1 first, then compile with iscc FadedBalancerPro.iss
+; Bundle expected at: ..\..\build_unified\FadedBalancerPro.ofx.bundle
 
 #define MyAppName "FadedBalancer Pro"
 #define MyAppVersion "1.6.0"
@@ -18,7 +18,6 @@ AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={cf}\OFX\Plugins
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-; Fixed install path - OFX standard location
 DisableDirPage=yes
 OutputDir=output
 OutputBaseFilename=FadedBalancerPro-{#MyAppVersion}-win64
@@ -26,28 +25,44 @@ SetupIconFile=
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
-; Unsigned
 SignTool=
 WizardStyle=modern
-; First-run note for SmartScreen
 InfoBeforeFile=InstallNote.txt
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-WelcomeLabel2=This will install [name] for use in DaVinci Resolve and other OFX hosts.%n%nIf Windows SmartScreen appears, choose "More info" then "Run anyway" — this is normal for unsigned software.
+WelcomeLabel2=Choose to install or uninstall [name].%n%nIf Windows SmartScreen appears, choose "More info" then "Run anyway" — this is normal for unsigned software.
 
 [Files]
-; Bundle lives at repo/build_unified/FadedBalancerPro.ofx.bundle (Contents/Win64 + .cl etc.)
-Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{app}\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[Run]
-; Optional: open OFX folder so user can confirm
-; Filename: "explorer"; Parameters: "{app}"; Description: "Open plugins folder"; Flags: postinstall nowait skipifsilent
+Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{app}\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsUninstallSelected
 
 [Code]
-function InitializeSetup(): Boolean;
+var
+  OptionsPage: TInputOptionWizardPage;
+
+function IsUninstallSelected: Boolean;
 begin
-  Result := True;
+  Result := (OptionsPage <> nil) and (OptionsPage.SelectedValueIndex = 1);
+end;
+
+procedure InitializeWizard;
+begin
+  OptionsPage := CreateInputOptionPage(wpWelcome,
+    'Install or Uninstall',
+    'Choose what you want to do',
+    'Select one option, then click Next.',
+    True, False);
+  OptionsPage.Add('Install Faded Balancer Pro (for use in DaVinci Resolve and other OFX hosts)');
+  OptionsPage.Add('Uninstall Faded Balancer Pro (remove the plugin from this computer)');
+  OptionsPage.Values[0] := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and IsUninstallSelected then
+    Exec('cmd.exe', '/c rd /s /q "C:\Program Files\Common Files\OFX\Plugins\FadedBalancerPro.ofx.bundle"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
