@@ -11,6 +11,18 @@
 
 ## Frequently Asked Questions
 
+### My Mac/Windows blocks the installer. Is it safe?
+
+> **Yes.** The installers are not signed (no code signing certificate yet). Your system is just being cautious. The plugin is safe to run.
+>
+> **On Mac:** Right-click the `.pkg` file → **Open**, then click **Open** in the dialog. Or go to **System Preferences → Security & Privacy → General** and click **Open Anyway** next to the installer message.
+>
+> **On Windows:** When SmartScreen appears, click **More info**, then **Run anyway**.
+>
+> This is normal for unsigned software. A signed (and possibly paid) version may be offered in the future.
+
+---
+
 ### Do the UI sliders move when I select a preset?
 
 > ✅ **Yes! This is a Pro feature advantage.**

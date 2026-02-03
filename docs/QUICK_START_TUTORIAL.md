@@ -6,27 +6,33 @@
 
 ## 1. Install the plugin
 
-Build the unified plugin and copy the bundle to your OFX plugins directory:
+**Recommended:** Use the installer (easiest).
 
-- macOS: `~/Library/OFX/Plugins/`
-- Windows: `C:\Program Files\Common Files\OFX\Plugins\`
-- Linux: `~/.local/share/OFX/Plugins/`
+1. Go to the [Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) page.
+2. Download the installer for your system:
+   - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg`
+   - **Windows:** `FadedBalancerPro-1.6.0-win64.exe`
+3. Run the installer and follow the prompts.
+4. If your computer says the installer is from an "unidentified developer" or blocks it, see [If your computer blocks the installer](../README.md#if-your-computer-blocks-the-installer) in the main README for step-by-step instructions to allow it once.
+5. Restart DaVinci Resolve (or your video application).
 
-Restart your host application after installation.
+The plugin will appear as **FadedBalancerPro** in the effects list.
 
-**💡 Tip:** If the plugin doesn't appear or fails to load, check the log file first! The plugin automatically creates `FadedBalancerPro_Unified.log` in the directory where the host application was launched. This log file contains detailed information about plugin loading and will help identify any issues. See the [Troubleshooting Guide](TROUBLESHOOTING.md) for details.
+**💡 Tip:** If the plugin doesn't appear or fails to load, check the log file. The plugin creates `FadedBalancerPro_Unified.log` where your host was launched. See the [Troubleshooting Guide](TROUBLESHOOTING.md) for details.
+
+**Advanced:** If you prefer to build from source (e.g. on Linux), see [Building from source](../README.md#advanced-building-from-source) in the README.
 
 ---
 
 ## 2. Apply the plugin
 
 In DaVinci Resolve:
-1. Open the Color page
-2. Open the Effects Library
-3. Search for "FadedBalancerPro"
-4. Apply it to your clip
+1. Open the **Color** page.
+2. Open the **Effects Library**.
+3. Search for **FadedBalancerPro**.
+4. Drag the effect onto your clip (or double-click to add it).
 
-The plugin also works in other OFX hosts such as Natron and Nuke.
+The plugin also works in other hosts such as Natron and Nuke.
 
 ---
 
