@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+  <title>Faded Balancer Pro</title>
+  <options hostArchitectures="arm64,x86_64"/>
+  <choices-outline>
+    <line choice="choiceInstall"/>
+    <line choice="choiceUninstall"/>
+  </choices-outline>
+  <choice id="choiceInstall" title="Install Faded Balancer Pro" description="Install the plugin for use in DaVinci Resolve and other OFX hosts." start_selected="true">
+    <pkg-ref id="com.fabiocolor.FadedBalancerPro"/>
+  </choice>
+  <choice id="choiceUninstall" title="Uninstall Faded Balancer Pro" description="Remove the plugin from this computer." start_selected="false">
+    <pkg-ref id="com.fabiocolor.FadedBalancerPro.uninstall"/>
+  </choice>
+  <pkg-ref id="com.fabiocolor.FadedBalancerPro" version="@VERSION@" auth="Root">_install.pkg</pkg-ref>
+  <pkg-ref id="com.fabiocolor.FadedBalancerPro.uninstall" version="@VERSION@" auth="Root">_uninstall.pkg</pkg-ref>
+</installer-gui-script>

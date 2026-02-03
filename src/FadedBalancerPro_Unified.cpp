@@ -1977,6 +1977,33 @@ using namespace OFX;
 
 namespace {
   bool isPhoenixOrVegas();
+
+  // Rotating About message: one per instance (Peruvian / Arequipeño / Event Horizon / Org XIII / Luis Miguel)
+  const char* aboutMessageForInstance(OfxImageEffectHandle handle) {
+    static const char* const messages[] = {
+      "Ceviche.",
+      "Lomo saltado.",
+      "Rocoto relleno.",
+      "Chupe de camarones.",
+      "Adobo arequipeño.",
+      "Ocopa.",
+      "Liberate tutame ex inferis.",
+      "Where we're going we don't need eyes to see.",
+      "Hell is just a word. The reality is much worse.",
+      "Got it memorized?",
+      "My summer vacation is over.",
+      "The Keyblade chose you.",
+      "La Incondicional.",
+      "Ahora Te Puedes Marchar.",
+      "No Sé Tú.",
+      "Será Que No Me Amas.",
+      "Hasta Que Me Olvides.",
+      "Por Debajo de la Mesa.",
+    };
+    const int n = static_cast<int>(sizeof(messages) / sizeof(messages[0]));
+    size_t h = reinterpret_cast<size_t>(handle);
+    return messages[static_cast<int>(h % n)];
+  }
 }
 
 FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
@@ -2116,7 +2143,14 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     OFX::Log::print("[FadedBalancerUnified] Constructor - Template management parameters not available (may be unsupported by host)");
   }
 
-  
+  // Set rotating About message (per instance)
+  try {
+    OFX::StringParam* aboutMsg = fetchStringParam("aboutMessage");
+    if (aboutMsg) {
+      aboutMsg->setValue(aboutMessageForInstance(getHandle()));
+    }
+  } catch (...) {}
+
   OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction completed successfully");
 }
 
@@ -3859,6 +3893,45 @@ public:
       setPhoenixLabel(param, "Save Preset");
       param->setHint("Save current settings as a custom preset. The preset will appear in the main Preset dropdown above after reloading the plugin.");
       addToPage(param);
+    }
+
+    // About — version, credits, short message. Group + separate lines so hosts can show each clearly.
+    {
+      OFX::GroupParamDescriptor *grp = p_Desc.defineGroupParam("aboutGroup");
+      grp->setLabels("About", "About", "About");
+      grp->setHint("Plugin version and credits.");
+      grp->setOpen(true);
+      addToPage(grp);
+
+      OFX::StringParamDescriptor *v = p_Desc.defineStringParam("aboutVersion");
+      v->setParent(*grp);
+      v->setLabels("Version", "Version", "Version");
+      v->setScriptName("aboutVersion");
+      v->setStringType(OFX::eStringTypeLabel);
+      v->setDefault("v1.6.0");
+      v->setAnimates(false);
+      v->setEnabled(false);
+      addToPage(v);
+
+      OFX::StringParamDescriptor *by = p_Desc.defineStringParam("aboutBy");
+      by->setParent(*grp);
+      by->setLabels("By", "By", "By");
+      by->setScriptName("aboutBy");
+      by->setStringType(OFX::eStringTypeLabel);
+      by->setDefault("Fabio Bedoya");
+      by->setAnimates(false);
+      by->setEnabled(false);
+      addToPage(by);
+
+      OFX::StringParamDescriptor *msg = p_Desc.defineStringParam("aboutMessage");
+      msg->setParent(*grp);
+      msg->setLabels("Message", "Message", "Message");
+      msg->setScriptName("aboutMessage");
+      msg->setStringType(OFX::eStringTypeLabel);
+      msg->setDefault("—");  // Replaced per-instance in constructor
+      msg->setAnimates(false);
+      msg->setEnabled(false);
+      addToPage(msg);
     }
     
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - All parameters defined, context description completed");

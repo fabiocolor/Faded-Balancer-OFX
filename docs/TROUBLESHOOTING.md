@@ -6,26 +6,13 @@
 
 ## My computer says the installer is from an unidentified developer (Mac)
 
-When you double-click the `.pkg` file, macOS may block it with a message like "cannot be opened because the developer cannot be verified." The plugin is safe; the installers are simply not signed yet (a signed version may be offered later).
-
-**To allow the installer:**
-1. **Right-click** the `.pkg` file and choose **Open**.
-2. In the dialog, click **Open**.
-3. Complete the installation as usual.
-
-If you don't see an "Open" option: go to **System Preferences → Security & Privacy → General**. You should see a message about the installer; click **Open Anyway**.
+**Quick fix:** See [Install help](INSTALL_HELP.md) — two steps (right‑click the .pkg → Open, then click Open again). The plugin is safe; the message appears because the installer isn’t signed yet.
 
 ---
 
 ## Windows says the app might be unsafe (SmartScreen)
 
-When you run the installer, Windows may show "Windows protected your PC" or "SmartScreen has prevented an unrecognized app from starting." The plugin is safe; the installer is not signed yet (a signed version may be offered later).
-
-**To run the installer:**
-1. Click **More info**.
-2. Click **Run anyway**.
-
-You only need to do this once. After that, the plugin will be installed and you can restart DaVinci Resolve (or your video app).
+**Quick fix:** See [Install help](INSTALL_HELP.md) — two steps (More info → Run anyway). The plugin is safe; the message appears because the installer isn’t signed yet.
 
 ---
 

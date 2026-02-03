@@ -145,29 +145,25 @@ if [ $? -eq 0 ]; then
         echo ""
     fi
     
-    # Create system directory if needed
-    echo "Creating system plugin directory..."
-    sudo mkdir -p "$SYSTEM_PLUGIN_DIR"
-    
-    # Remove old version
-    if [ -d "$INSTALL_PATH" ]; then
-        echo "Removing old version..."
-        sudo rm -rf "$INSTALL_PATH"
-    fi
-    
-    # Install plugin
+    # Install plugin (use osascript on macOS for GUI password prompt; sudo on Linux)
     echo "Installing plugin..."
-    sudo cp -R "$BUNDLE_PATH" "$SYSTEM_PLUGIN_DIR/"
-    
-    # Set permissions
-    echo "Setting permissions..."
-    sudo chmod -R 755 "$INSTALL_PATH"
-    
-    # Clean up bundle metadata (can interfere with DaVinci Resolve) - macOS only
     if [[ "$OSTYPE" == "darwin"* ]]; then
-        echo "Cleaning up bundle metadata..."
-        sudo rm -f "$INSTALL_PATH/Contents/Info.plist" 2>/dev/null || true
-        sudo rm -f "$INSTALL_PATH/Contents/PkgInfo" 2>/dev/null || true
+        INSTALL_SCRIPT="mkdir -p '$SYSTEM_PLUGIN_DIR' && rm -rf '$INSTALL_PATH' && cp -R '$BUNDLE_PATH' '$SYSTEM_PLUGIN_DIR/' && chmod -R 755 '$INSTALL_PATH' && rm -f '$INSTALL_PATH/Contents/Info.plist' 2>/dev/null; rm -f '$INSTALL_PATH/Contents/PkgInfo' 2>/dev/null; true"
+        if ! osascript -e "do shell script \"$INSTALL_SCRIPT\" with administrator privileges"; then
+            echo "Installation failed (user may have cancelled the password prompt)."
+            exit 1
+        fi
+    else
+        echo "Creating system plugin directory..."
+        sudo mkdir -p "$SYSTEM_PLUGIN_DIR"
+        if [ -d "$INSTALL_PATH" ]; then
+            echo "Removing old version..."
+            sudo rm -rf "$INSTALL_PATH"
+        fi
+        echo "Installing plugin..."
+        sudo cp -R "$BUNDLE_PATH" "$SYSTEM_PLUGIN_DIR/"
+        echo "Setting permissions..."
+        sudo chmod -R 755 "$INSTALL_PATH"
     fi
     
     echo ""

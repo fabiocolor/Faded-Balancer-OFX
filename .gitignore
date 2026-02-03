@@ -21,4 +21,20 @@ Faded-Balancer-*/
 Screenshots/
 PRESETS/
 CLAUDE.md
-archive_old_versions/build_*/
+archive_old_versions/
+
+# Private / developer-only (not for public release)
+.github/AGENTS.md
+.github/copilot-instructions.md
+.github/GEMINI.md
+.github/prompts/
+docs/OFX_COMPLIANCE.md
+OFX_COMPLIANCE_REPORT.md
+OFX_VERSION_COMPATIBILITY.md
+find_log.ps1
+test_logging.ps1
+tools/
+packaging/macos/staging/
+packaging/macos/staging_uninstall/
+packaging/macos/output/
+packaging/windows/output/

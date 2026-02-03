@@ -13,7 +13,7 @@
    - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg`
    - **Windows:** `FadedBalancerPro-1.6.0-win64.exe`
 3. Run the installer and follow the prompts.
-4. If your computer says the installer is from an "unidentified developer" or blocks it, see [If your computer blocks the installer](../README.md#if-your-computer-blocks-the-installer) in the main README for step-by-step instructions to allow it once.
+4. If your computer says the installer is from an "unidentified developer" or blocks it, see [Install help](INSTALL_HELP.md) for two quick steps.
 5. Restart DaVinci Resolve (or your video application).
 
 The plugin will appear as **FadedBalancerPro** in the effects list.
