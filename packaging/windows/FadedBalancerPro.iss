@@ -15,7 +15,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}/releases
-DefaultDirName={cf}\OFX\Plugins
+DefaultDirName={commoncf}\OFX\Plugins
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=yes
@@ -25,7 +25,8 @@ SetupIconFile=
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
-SignTool=
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 InfoBeforeFile=InstallNote.txt
 
@@ -36,7 +37,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 WelcomeLabel2=Choose to install or uninstall [name].%n%nIf Windows SmartScreen appears, choose "More info" then "Run anyway" — this is normal for unsigned software.
 
 [Files]
-Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{app}\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsUninstallSelected
+; System-wide OFX path
+Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsUninstallSelected
 
 [Code]
 var
@@ -63,6 +65,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
-  if (CurStep = ssPostInstall) and IsUninstallSelected then
-    Exec('cmd.exe', '/c rd /s /q "C:\Program Files\Common Files\OFX\Plugins\FadedBalancerPro.ofx.bundle"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if (CurStep = ssPostInstall) and IsUninstallSelected then begin
+    Exec('cmd.exe', '/c rd /s /q "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;
