@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $SCRIPT_DIR = $PSScriptRoot
 $BUILD_DIR = "$SCRIPT_DIR/build_unified"
-$INSTALL_DIR = "C:\Program Files\Common Files\OFX\Plugins"
+$SYSTEM_INSTALL_DIR = "C:\Program Files\Common Files\OFX\Plugins"
 
 Write-Host "=============================================" -ForegroundColor Cyan
 Write-Host "FadedBalancer Pro - Unified Build (Windows)" -ForegroundColor Cyan
@@ -113,8 +113,8 @@ Write-Host ""
 # Install plugin
 Write-Host "Installing plugin..." -ForegroundColor Cyan
 
-$INSTALL_DIR = "C:\Program Files\Common Files\OFX\Plugins"
-$INSTALL_PATH = Join-Path $INSTALL_DIR $BUNDLE_NAME
+$INSTALL_DIRS = @($SYSTEM_INSTALL_DIR)
+$INSTALL_PATHS = $INSTALL_DIRS | ForEach-Object { Join-Path $_ $BUNDLE_NAME }
 
 # Check if we're running as administrator
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -135,31 +135,40 @@ Write-Host "  Size: $(($ofxFile.Length/1MB).ToString('F2')) MB"
 Write-Host ""
 
 # Remove old version
-if (Test-Path $INSTALL_PATH) {
-    Write-Host "Removing old version..." -ForegroundColor Yellow
-    Remove-Item -Path $INSTALL_PATH -Recurse -Force
+foreach ($path in $INSTALL_PATHS) {
+    if (Test-Path $path) {
+        Write-Host "Removing old version at $path..." -ForegroundColor Yellow
+        Remove-Item -Path $path -Recurse -Force
+    }
 }
 
 # Create install directory if needed
-if (-not (Test-Path $INSTALL_DIR)) {
-    Write-Host "Creating install directory..." -ForegroundColor Yellow
-    New-Item -Path $INSTALL_DIR -ItemType Directory -Force | Out-Null
+foreach ($dir in $INSTALL_DIRS) {
+    if (-not (Test-Path $dir)) {
+        Write-Host "Creating install directory: $dir" -ForegroundColor Yellow
+        New-Item -Path $dir -ItemType Directory -Force | Out-Null
+    }
 }
 
 # Install plugin
 Write-Host "Installing plugin..." -ForegroundColor Cyan
-Copy-Item -Path $BUNDLE_PATH -Destination $INSTALL_DIR -Recurse -Force
+foreach ($dir in $INSTALL_DIRS) {
+    Copy-Item -Path $BUNDLE_PATH -Destination $dir -Recurse -Force
+}
 
 Write-Host ""
 Write-Host "SUCCESS! Plugin built and installed." -ForegroundColor Green
 Write-Host ""
-Write-Host "Installation location:" -ForegroundColor Cyan
-Write-Host "  $INSTALL_PATH"
+Write-Host "Installation locations:" -ForegroundColor Cyan
+$INSTALL_PATHS | ForEach-Object { Write-Host "  $_" }
 Write-Host ""
-Write-Host "Installed files:" -ForegroundColor Cyan
-Get-ChildItem (Join-Path $INSTALL_PATH "Contents\Win64") | ForEach-Object {
-    $size = if ($_.Length -gt 1MB) { "$(($_.Length/1MB).ToString('F2')) MB" } else { "$(($_.Length/1KB).ToString('F1')) KB" }
-    Write-Host "  $($_.Name) - $size"
+Write-Host "Installed files (system path):" -ForegroundColor Cyan
+$systemInstallPath = Join-Path $SYSTEM_INSTALL_DIR $BUNDLE_NAME
+if (Test-Path $systemInstallPath) {
+    Get-ChildItem (Join-Path $systemInstallPath "Contents\Win64") | ForEach-Object {
+        $size = if ($_.Length -gt 1MB) { "$(($_.Length/1MB).ToString('F2')) MB" } else { "$(($_.Length/1KB).ToString('F1')) KB" }
+        Write-Host "  $($_.Name) - $size"
+    }
 }
 
 Write-Host ""
