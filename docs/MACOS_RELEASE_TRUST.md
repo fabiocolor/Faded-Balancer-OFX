@@ -1,5 +1,7 @@
 # macOS release and trust setup (no-cost path)
 
+Maintainer/CI reference only. This file is not intended for end users.
+
 Workflow:
 - `.github/workflows/release-macos.yml`
 
