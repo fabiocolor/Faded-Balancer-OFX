@@ -199,6 +199,7 @@ jobs:
           path: dist/*
 
       - name: Generate artifact attestation
+        if: github.event.repository.private != true
         uses: actions/attest-build-provenance@v3
         with:
           subject-path: 'dist/*'
