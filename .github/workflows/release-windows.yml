@@ -180,7 +180,10 @@ jobs:
       - name: Build release package and checksums
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path dist/public | Out-Null
           Compress-Archive -Path "dist/payload/FadedBalancerPro.ofx.bundle" -DestinationPath "dist/FadedBalancerPro-ofx-bundle-win64.zip" -Force
+          Copy-Item -Force "dist/FadedBalancerPro-ofx-bundle-win64.zip" "dist/public/"
+          Copy-Item -Force "docs/INSTALL_WINDOWS.md" "dist/public/INSTALL_WINDOWS.md"
           if ("${{ steps.packaging_mode.outputs.include_installer }}" -eq "true") {
             Copy-Item -Force "dist/payload/FadedBalancerPro-*-win64.exe" "dist/"
           }
@@ -288,4 +291,4 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            dist/*
+            dist/public/*
