@@ -1,4 +1,4 @@
-; FadedBalancer Pro - Inno Setup script (unsigned): Install or Uninstall in one .exe
+; FadedBalancer Pro - Standard installer
 ; Build after compiling: run build_unified.ps1 first, then compile with iscc FadedBalancerPro.iss
 ; Bundle expected at: ..\..\build_unified\FadedBalancerPro.ofx.bundle
 
@@ -29,43 +29,12 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 InfoBeforeFile=InstallNote.txt
+UninstallDisplayIcon={app}\FadedBalancerPro.ofx.bundle\Contents\Win64\FadedBalancerPro.ofx
+ChangesAssociations=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Messages]
-WelcomeLabel2=Choose to install or uninstall [name].%n%nIf Windows SmartScreen appears, choose "More info" then "Run anyway" — this is normal for unsigned software.
-
 [Files]
 ; System-wide OFX path
-Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsUninstallSelected
-
-[Code]
-var
-  OptionsPage: TInputOptionWizardPage;
-
-function IsUninstallSelected: Boolean;
-begin
-  Result := (OptionsPage <> nil) and (OptionsPage.SelectedValueIndex = 1);
-end;
-
-procedure InitializeWizard;
-begin
-  OptionsPage := CreateInputOptionPage(wpWelcome,
-    'Install or Uninstall',
-    'Choose what you want to do',
-    'Select one option, then click Next.',
-    True, False);
-  OptionsPage.Add('Install Faded Balancer Pro (for use in DaVinci Resolve and other OFX hosts)');
-  OptionsPage.Add('Uninstall Faded Balancer Pro (remove the plugin from this computer)');
-  OptionsPage.Values[0] := True;
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ResultCode: Integer;
-begin
-  if (CurStep = ssPostInstall) and IsUninstallSelected then begin
-    Exec('cmd.exe', '/c rd /s /q "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end;
-end;
+Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
