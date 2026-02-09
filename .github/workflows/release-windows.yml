@@ -192,6 +192,84 @@ jobs:
           }
           Set-Content -Path dist/SHA256SUMS.txt -Value $lines
 
+      - name: Generate Defender submission bundle
+        shell: pwsh
+        env:
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $runUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+          $commitUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/commit/$($env:GITHUB_SHA)"
+          $repoUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)"
+          $releaseUrl = "$repoUrl/releases/tag/$($env:GITHUB_REF_NAME)"
+          $utcNow = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+          $shaFile = "dist/SHA256SUMS.txt"
+          $shaLines = Get-Content $shaFile | Where-Object { $_.Trim() -ne "" }
+          $hashEntries = @()
+          foreach ($line in $shaLines) {
+            if ($line -match '^([a-fA-F0-9]{64}) \*(.+)$') {
+              $hashEntries += [PSCustomObject]@{
+                file = $matches[2]
+                sha256 = $matches[1].ToLower()
+              }
+            }
+          }
+
+          $flaggedFiles = $hashEntries | ForEach-Object { "- $($_.file) (SHA256: $($_.sha256))" }
+          $releaseLine = if ($env:GITHUB_REF -like "refs/tags/*") { "- Release URL: $releaseUrl" } else { "- Release URL: (not created in this run)" }
+
+          $mdLines = @(
+            "# Microsoft Defender Submission Packet",
+            "",
+            "Use this packet only if Microsoft Defender flags this release.",
+            "",
+            "## Submission links",
+            "- Microsoft WDSI file submission: https://www.microsoft.com/wdsi/filesubmission",
+            "- Microsoft submission guide: https://learn.microsoft.com/en-us/unified-secops/submission-guide",
+            "",
+            "## Build metadata",
+            "- Repository: $repoUrl",
+            "- Workflow run: $runUrl",
+            "- Commit: $($env:GITHUB_SHA)",
+            "- Commit URL: $commitUrl",
+            $releaseLine,
+            "- Generated at (UTC): $utcNow",
+            "- Workflow attempt: $($env:GITHUB_RUN_ATTEMPT)",
+            "",
+            "## Files to submit (one by one if needed)",
+            ($flaggedFiles -join "`n"),
+            "",
+            "## Suggested description text",
+            "This is an open-source OFX plugin release from $repoUrl.",
+            "The file appears to be a false positive detection.",
+            "Please analyze and reclassify if appropriate.",
+            "Build run: $runUrl",
+            "Commit: $($env:GITHUB_SHA)",
+            "SHA256 values are listed above and in SHA256SUMS.txt."
+          )
+          $md = $mdLines -join "`n"
+          Set-Content -Path "dist/DEFENDER_SUBMISSION.md" -Value $md
+
+          $json = [PSCustomObject]@{
+            generated_utc = $utcNow
+            repository = $env:GITHUB_REPOSITORY
+            repository_url = $repoUrl
+            workflow_run_url = $runUrl
+            commit = $env:GITHUB_SHA
+            commit_url = $commitUrl
+            git_ref = $env:GITHUB_REF
+            git_ref_name = $env:GITHUB_REF_NAME
+            release_url = $(if ($env:GITHUB_REF -like "refs/tags/*") { $releaseUrl } else { $null })
+            files = $hashEntries
+          }
+          $json | ConvertTo-Json -Depth 8 | Set-Content -Path "dist/DEFENDER_SUBMISSION.json"
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:

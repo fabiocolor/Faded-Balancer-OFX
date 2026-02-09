@@ -64,6 +64,8 @@ Workflow always publishes:
 
 - `FadedBalancerPro-ofx-bundle-win64.zip`
 - `SHA256SUMS.txt`
+- `DEFENDER_SUBMISSION.md` (copy/paste template for Microsoft portal)
+- `DEFENDER_SUBMISSION.json` (machine-readable metadata + hashes)
 
 Workflow publishes installer EXE only when installer mode is enabled:
 
@@ -91,3 +93,4 @@ Get-FileHash .\FadedBalancerPro-ofx-bundle-win64.zip -Algorithm SHA256
 ## Defender false positives
 
 If Microsoft Defender flags a signed release, submit the exact binary in Microsoft Security Intelligence file submission portal and include the SHA256.
+To speed this up, open `DEFENDER_SUBMISSION.md` from the workflow artifacts/release assets and use that text directly in the portal.
