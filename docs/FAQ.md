@@ -11,9 +11,9 @@
 
 ## Frequently Asked Questions
 
-### My Mac/Windows blocks the installer. Is it safe?
+### My Mac/Windows blocks the download or plugin. Is it safe?
 
-> **Yes.** The plugin is safe; your system is asking because the installer isn’t signed yet. For the exact steps (two clicks), see **[Install help](INSTALL_HELP.md)**. A signed version may be offered in the future.
+> **Yes.** The plugin is safe. If your system blocks the download or extracted plugin bundle, follow **[Install help](INSTALL_HELP.md)**.
 
 ---
 

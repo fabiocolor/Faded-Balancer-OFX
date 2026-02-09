@@ -1,5 +1,7 @@
 # Windows release and trust setup
 
+Maintainer/CI reference only. This file is not intended for end users.
+
 This repo now includes a GitHub Actions workflow at:
 - `.github/workflows/release-windows.yml`
 
