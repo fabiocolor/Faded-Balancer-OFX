@@ -83,7 +83,7 @@ jobs:
 
           {
             cd dist
-            shasum -a 256 * > SHA256SUMS.txt
+            find . -maxdepth 1 -type f ! -name "SHA256SUMS.txt" -print0 | xargs -0 shasum -a 256 > SHA256SUMS.txt
           }
 
       - name: Generate macOS trust notes
