@@ -75,7 +75,10 @@ jobs:
 
       - name: Build release package and checksums
         run: |
+          mkdir -p dist/public
           ditto -c -k --sequesterRsrc --keepParent "dist/payload/FadedBalancerPro.ofx.bundle" "dist/FadedBalancerPro-ofx-bundle-macos.zip"
+          cp "dist/FadedBalancerPro-ofx-bundle-macos.zip" "dist/public/"
+          cp "docs/INSTALL_MACOS.md" "dist/public/INSTALL_MACOS.md"
 
           if [[ "${{ steps.packaging_mode.outputs.include_pkg }}" == "true" ]]; then
             cp "dist/payload/FadedBalancerPro-${{ steps.version.outputs.value }}-mac.pkg" dist/
@@ -150,4 +153,4 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            dist/*
+            dist/public/*
