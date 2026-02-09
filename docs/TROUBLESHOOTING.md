@@ -4,15 +4,15 @@
 
 ---
 
-## My computer says the installer is from an unidentified developer (Mac)
+## My Mac blocks the downloaded plugin
 
-**Quick fix:** See [Install help](INSTALL_HELP.md) — two steps (right‑click the .pkg → Open, then click Open again). The plugin is safe; the message appears because the installer isn’t signed yet.
+**Quick fix:** See [Install help](INSTALL_HELP.md) and [Install on macOS](INSTALL_MACOS.md).
 
 ---
 
-## Windows says the app might be unsafe (SmartScreen)
+## Windows blocks the downloaded ZIP
 
-**Quick fix:** See [Install help](INSTALL_HELP.md) — two steps (More info → Run anyway). The plugin is safe; the message appears because the installer isn’t signed yet.
+**Quick fix:** See [Install help](INSTALL_HELP.md) and [Install on Windows](INSTALL_WINDOWS.md).
 
 ---
 

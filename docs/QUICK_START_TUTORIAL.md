@@ -6,14 +6,16 @@
 
 ## 1. Install the plugin
 
-**Recommended:** Use the installer (easiest).
+**Recommended:** Use the release ZIP (easiest).
 
 1. Go to the [Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) page.
-2. Download the installer for your system:
-   - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg`
-   - **Windows:** `FadedBalancerPro-1.6.0-win64.exe`
-3. Run the installer and follow the prompts.
-4. If your computer says the installer is from an "unidentified developer" or blocks it, see [Install help](INSTALL_HELP.md) for two quick steps.
+2. Download the ZIP for your system:
+   - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
+   - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+3. Follow:
+   - [Install on macOS](INSTALL_MACOS.md)
+   - [Install on Windows](INSTALL_WINDOWS.md)
+4. If your system blocks the download or extracted plugin, see [Install help](INSTALL_HELP.md).
 5. Restart DaVinci Resolve (or your video application).
 
 The plugin will appear as **FadedBalancerPro** in the effects list.
