@@ -1,36 +1,36 @@
-# If your computer blocks the installer
+# If your computer blocks the download or plugin
 
-The installers are safe. Your system is only asking for confirmation because they are not yet signed. You only need to do this once.
+The plugin files are safe. Some systems may still ask for confirmation.
 
 ---
 
-## Mac: “Cannot be opened because the developer cannot be verified”
+## Mac: "Cannot be opened because the developer cannot be verified"
 
-1. **Right‑click** the installer file (the `.pkg`).
+1. **Right-click** the downloaded ZIP or extracted plugin folder.
 2. Click **Open**.
 3. In the dialog, click **Open** again.
-4. Continue with the installation as normal.
+4. Continue the install steps from [Install on macOS](INSTALL_MACOS.md).
 
-If you don’t see **Open** when you right‑click: open **System Preferences** → **Security & Privacy** → **General**. At the bottom you should see a message about the installer; click **Open Anyway**.
-
----
-
-## Windows: “Windows protected your PC” (SmartScreen)
-
-1. Click **More info**.
-2. Click **Run anyway**.
-3. Continue with the installation as normal.
+If you do not see **Open** when you right-click: open **System Settings** -> **Privacy & Security**. At the bottom you should see a message; click **Open Anyway**.
 
 ---
 
-After that, run the installer, then restart DaVinci Resolve (or your video app). The plugin will appear in your effects list.
+## Windows: Download blocked by browser or Defender
 
-*A signed version of the installer may be offered in the future.*
+1. In your browser download list, open options for the blocked file.
+2. Choose **Keep** (or **Keep anyway**) if shown.
+3. Extract the ZIP and continue with [Install on Windows](INSTALL_WINDOWS.md).
+
+---
+
+After that, restart DaVinci Resolve (or your video app). The plugin will appear in your effects list.
 
 ---
 
 ## Uninstalling
 
-Use the **same** installer you used to install. **Mac:** double‑click `FadedBalancerPro-1.6.0-mac.pkg`, choose *Uninstall Faded Balancer Pro*, then enter your password. **Windows:** run `FadedBalancerPro-1.6.0-win64.exe`, choose *Uninstall Faded Balancer Pro* on the first screen, then click through. Restart your video app afterward.
+Delete the plugin folder:
+- **Mac:** `/Library/OFX/Plugins/FadedBalancerPro.ofx.bundle`
+- **Windows:** `C:\Program Files\Common Files\OFX\Plugins\FadedBalancerPro.ofx.bundle`
 
 [Back to README](../README.md)

@@ -9,15 +9,17 @@ A **film restoration plugin** for balancing RGB channels and correcting faded fi
 
 ## Download & Install
 
-**Three steps:** Download the installer for your system → Run it → Restart your video app. No building, no extra setup.
+**Three steps:** Download the ZIP for your system -> Extract it -> Copy one folder, then restart your video app.
 
 1. **[Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)** — open the latest release.
 2. **Download** the one file for your system:
-   - **Mac:** `FadedBalancerPro-1.6.0-mac.pkg`
-   - **Windows:** `FadedBalancerPro-1.6.0-win64.exe`
-3. **Run it** (double‑click). **Mac:** choose *Install* or *Uninstall* in the installer, then enter your password. **Windows:** choose *Install* or *Uninstall* on the first screen, then click through. Restart DaVinci Resolve (or your host) when done.
+   - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
+   - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+3. **Install** by following:
+   - **Mac:** [Install on macOS](docs/INSTALL_MACOS.md)
+   - **Windows:** [Install on Windows](docs/INSTALL_WINDOWS.md)
 
-**If your Mac or Windows shows a security message** and won’t run it, [see Install help](docs/INSTALL_HELP.md) — two clicks and you’re through. The plugin is safe; the message appears only because the installer isn’t signed yet.
+If your system blocks the download or extracted bundle, see [Install help](docs/INSTALL_HELP.md).
 
 ---
 
@@ -51,7 +53,7 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 
 ## Quick Start (60 seconds)
 
-1. **Install** the plugin using the installer above (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
+1. **Install** the plugin from ZIP (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
 2. In DaVinci Resolve, open the **Color** page and add the **FadedBalancerPro** effect to your clip.
 3. Choose a **preset** (e.g. **Balanced Aggregate**) from the dropdown.
 4. Use **Channel Preview** to see which channel is most faded (Red / Green / Blue only).
@@ -73,7 +75,9 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 ## Documentation
 
 - **[Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)** — Install and first steps
-- **[Install help](docs/INSTALL_HELP.md)** — If your Mac or Windows blocks the installer (two clicks)
+- **[Install on macOS](docs/INSTALL_MACOS.md)** — Simple step-by-step install
+- **[Install on Windows](docs/INSTALL_WINDOWS.md)** — Simple step-by-step install
+- **[Install help](docs/INSTALL_HELP.md)** — If your Mac or Windows blocks the download or bundle
 - **[Preset Guide](docs/PRESET_GUIDE.md)** — The 10 built-in presets with examples
 - **[Parameter Reference](docs/PARAMETER_REFERENCE.md)** — All controls explained
 - **[FAQ](docs/FAQ.md)** — Common questions
@@ -132,4 +136,4 @@ See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed instructio
 
 ## Advanced: Building from source
 
-If you prefer to build the plugin yourself (e.g. on Linux or to customize the build), see [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md). You need CMake, a C++17 compiler, and optionally CUDA or OpenCL. Most users should use the [installers from Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) instead.
+If you prefer to build the plugin yourself (e.g. on Linux or to customize the build), see [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md). You need CMake, a C++17 compiler, and optionally CUDA or OpenCL. Most users should use the [release ZIP files](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) instead.
