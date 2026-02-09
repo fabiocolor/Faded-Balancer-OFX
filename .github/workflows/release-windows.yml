@@ -1,0 +1,212 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      include_installer:
+        description: 'Build and publish the Inno installer EXE'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  actions: read
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build_unified -A x64 -DUSE_UNIFIED=ON -DENABLE_LOGGING_BY_DEFAULT=OFF
+
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          cmake --build build_unified --config Release --parallel
+
+      - name: Validate built plugin
+        shell: pwsh
+        run: |
+          $plugin = "build_unified/FadedBalancerPro.ofx.bundle/Contents/Win64/FadedBalancerPro.ofx"
+          if (-not (Test-Path $plugin)) {
+            throw "Expected plugin binary not found at $plugin"
+          }
+
+      - name: Select packaging mode
+        id: packaging_mode
+        shell: pwsh
+        env:
+          DISPATCH_INCLUDE_INSTALLER: ${{ github.event.inputs.include_installer }}
+          RELEASE_INCLUDE_INSTALLER: ${{ vars.RELEASE_INCLUDE_INSTALLER }}
+        run: |
+          $includeInstaller = $false
+          if ($env:DISPATCH_INCLUDE_INSTALLER -eq "true" -or $env:RELEASE_INCLUDE_INSTALLER -eq "true") {
+            $includeInstaller = $true
+          }
+
+          if ($includeInstaller) {
+            "include_installer=true" >> $env:GITHUB_OUTPUT
+            "Installer build enabled"
+          } else {
+            "include_installer=false" >> $env:GITHUB_OUTPUT
+            "ZIP-only release mode"
+          }
+
+      - name: Install Inno Setup
+        if: steps.packaging_mode.outputs.include_installer == 'true'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+
+      - name: Build installer
+        if: steps.packaging_mode.outputs.include_installer == 'true'
+        shell: pwsh
+        run: |
+          $isccInPath = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($isccInPath) {
+            & $isccInPath.Source "packaging/windows/FadedBalancerPro.iss"
+          } else {
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "packaging/windows/FadedBalancerPro.iss"
+          }
+
+      - name: Stage unsigned assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/payload | Out-Null
+
+          Copy-Item -Recurse -Force "build_unified/FadedBalancerPro.ofx.bundle" "dist/payload/FadedBalancerPro.ofx.bundle"
+          if ("${{ steps.packaging_mode.outputs.include_installer }}" -eq "true") {
+            Copy-Item -Force "packaging/windows/output/FadedBalancerPro-*-win64.exe" "dist/payload/"
+          }
+
+      - name: Select signing mode
+        id: signing_mode
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          $hasSignPath = $env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_ORG -and $env:SIGNPATH_PROJECT -and $env:SIGNPATH_POLICY
+          $hasPfx = $env:WIN_CERT_PFX_BASE64 -and $env:WIN_CERT_PASSWORD
+
+          if ($hasSignPath) {
+            "mode=signpath" >> $env:GITHUB_OUTPUT
+            "Using SignPath signing"
+          } elseif ($hasPfx) {
+            "mode=pfx" >> $env:GITHUB_OUTPUT
+            "Using local PFX signing"
+          } else {
+            "mode=none" >> $env:GITHUB_OUTPUT
+            "No signing configured"
+          }
+
+      - name: Upload unsigned payload for SignPath
+        id: signpath_unsigned
+        if: steps.signing_mode.outputs.mode == 'signpath'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-payload
+          path: dist/payload
+
+      - name: Sign with SignPath
+        if: steps.signing_mode.outputs.mode == 'signpath'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.signpath_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+
+      - name: Replace payload with SignPath signed files
+        if: steps.signing_mode.outputs.mode == 'signpath'
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist/payload
+          $entries = Get-ChildItem dist/signed
+          if ($entries.Count -eq 1 -and $entries[0].PSIsContainer) {
+            Copy-Item -Recurse -Force $entries[0].FullName dist/payload
+          } else {
+            New-Item -ItemType Directory -Force -Path dist/payload | Out-Null
+            Copy-Item -Recurse -Force dist/signed/* dist/payload
+          }
+
+      - name: Sign with PFX and SignTool
+        if: steps.signing_mode.outputs.mode == 'pfx'
+        shell: pwsh
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+          WIN_TIMESTAMP_URL: ${{ vars.WIN_TIMESTAMP_URL }}
+        run: |
+          $timestamp = if ($env:WIN_TIMESTAMP_URL) { $env:WIN_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
+
+          $targets = @(
+            "dist/payload/FadedBalancerPro.ofx.bundle/Contents/Win64/FadedBalancerPro.ofx"
+          )
+          if ("${{ steps.packaging_mode.outputs.include_installer }}" -eq "true") {
+            $targets += Get-ChildItem "dist/payload/FadedBalancerPro-*-win64.exe" | ForEach-Object { $_.FullName }
+          }
+
+          foreach ($file in $targets) {
+            & signtool sign /fd SHA256 /td SHA256 /tr $timestamp /f $pfxPath /p $env:WIN_CERT_PASSWORD $file
+            if ($LASTEXITCODE -ne 0) {
+              throw "SignTool failed for $file"
+            }
+          }
+
+      - name: Build release package and checksums
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/payload/FadedBalancerPro.ofx.bundle" -DestinationPath "dist/FadedBalancerPro-ofx-bundle-win64.zip" -Force
+          if ("${{ steps.packaging_mode.outputs.include_installer }}" -eq "true") {
+            Copy-Item -Force "dist/payload/FadedBalancerPro-*-win64.exe" "dist/"
+          }
+
+          $files = Get-ChildItem dist -File
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash *$($file.Name)"
+          }
+          Set-Content -Path dist/SHA256SUMS.txt -Value $lines
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadedbalancer-windows-release
+          path: dist/*
+
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: 'dist/*'
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*
