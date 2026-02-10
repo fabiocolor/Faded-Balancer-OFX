@@ -15,3 +15,8 @@ Maintainer release/CI references:
 Policy:
 - Public GitHub release assets should remain end-user friendly.
 - Technical security/submission material should remain in CI artifacts (maintainer use).
+
+Winget/automation note (Windows installer):
+- Use explicit Inno silent switches in manifests:
+- `Silent: /VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP-`
+- `SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP-`
