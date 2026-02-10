@@ -38,3 +38,18 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 ; System-wide OFX path
 Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Code]
+function InitializeSetup(): Boolean;
+var
+  BundlePath: string;
+begin
+  Result := True;
+
+  if WizardSilent then
+  begin
+    BundlePath := ExpandConstant('{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle');
+    if DirExists(BundlePath) then
+      DelTree(BundlePath, True, True, True);
+  end;
+end;
