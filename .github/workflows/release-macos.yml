@@ -41,10 +41,17 @@ jobs:
       - name: Select packaging mode
         id: packaging_mode
         env:
+          GITHUB_REF: ${{ github.ref }}
           DISPATCH_INCLUDE_PKG: ${{ github.event.inputs.include_pkg }}
           RELEASE_INCLUDE_MAC_PKG: ${{ vars.RELEASE_INCLUDE_MAC_PKG }}
         run: |
           include_pkg=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            include_pkg=true
+          fi
+          if [[ "$RELEASE_INCLUDE_MAC_PKG" == "false" ]]; then
+            include_pkg=false
+          fi
           if [[ "$DISPATCH_INCLUDE_PKG" == "true" || "$RELEASE_INCLUDE_MAC_PKG" == "true" ]]; then
             include_pkg=true
           fi
@@ -82,6 +89,8 @@ jobs:
 
           if [[ "${{ steps.packaging_mode.outputs.include_pkg }}" == "true" ]]; then
             cp "dist/payload/FadedBalancerPro-${{ steps.version.outputs.value }}-mac.pkg" dist/
+            ditto -c -k --sequesterRsrc --keepParent "dist/FadedBalancerPro-${{ steps.version.outputs.value }}-mac.pkg" "dist/FadedBalancerPro-${{ steps.version.outputs.value }}-macos.zip"
+            cp "dist/FadedBalancerPro-${{ steps.version.outputs.value }}-macos.zip" "dist/public/"
           fi
 
           {

@@ -6,7 +6,7 @@ The plugin files are safe. Some systems may still ask for confirmation.
 
 ## Mac: "Cannot be opened because the developer cannot be verified"
 
-1. **Right-click** the downloaded ZIP or extracted plugin folder.
+1. **Right-click** the extracted installer `.pkg` (or ZIP if needed).
 2. Click **Open**.
 3. In the dialog, click **Open** again.
 4. Continue the install steps from [Install on macOS](INSTALL_MACOS.md).
@@ -15,11 +15,12 @@ If you do not see **Open** when you right-click: open **System Settings** -> **P
 
 ---
 
-## Windows: Download blocked by browser or Defender
+## Windows: Download or installer blocked by browser/Defender
 
 1. In your browser download list, open options for the blocked file.
 2. Choose **Keep** (or **Keep anyway**) if shown.
-3. Extract the ZIP and continue with [Install on Windows](INSTALL_WINDOWS.md).
+3. Extract the ZIP and run the installer `.exe`.
+4. Continue with [Install on Windows](INSTALL_WINDOWS.md).
 
 ---
 
