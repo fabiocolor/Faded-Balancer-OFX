@@ -3,7 +3,9 @@
 ; Bundle expected at: ..\..\build_unified\FadedBalancerPro.ofx.bundle
 
 #define MyAppName "FadedBalancer Pro"
+#ifndef MyAppVersion
 #define MyAppVersion "1.6.0"
+#endif
 #define MyAppPublisher "fabiocolor"
 #define MyAppURL "https://github.com/fabiocolor/Faded-Balancer-OFX"
 
