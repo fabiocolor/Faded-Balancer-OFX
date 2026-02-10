@@ -23,13 +23,13 @@ From repository root:
 ```
 
 - `version` is optional; default is `1.6.0`.
-- Output: `packaging/macos/output/FadedBalancerPro-1.6.0-mac.pkg`. User double-clicks it and chooses *Install* or *Uninstall* in the installer.
+- Output: `packaging/macos/output/FadedBalancerPro-1.6.0-mac.pkg` (wrapped into `FadedBalancerPro-1.6.0-macos.zip` for public release assets).
 
 ### Windows (one .exe: Install or Uninstall)
 
 1. Build the plugin: `.\build_unified.ps1` (from repo root).
 2. Compile `packaging\windows\FadedBalancerPro.iss` with Inno Setup (or `iscc packaging\windows\FadedBalancerPro.iss`).
-3. Output: `FadedBalancerPro-1.6.0-win64.exe`. User runs it and chooses *Install* or *Uninstall* on the first page.
+3. Output: `FadedBalancerPro-1.6.0-win64.exe` (wrapped into `FadedBalancerPro-1.6.0-win64.zip` for public release assets).
 
 Update `MyAppVersion` in the `.iss` when releasing a new version.
 
@@ -38,6 +38,8 @@ Update `MyAppVersion` in the `.iss` when releasing a new version.
 Public release assets should be user-facing only:
 - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
 - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+- **Mac installer ZIP:** `FadedBalancerPro-<version>-macos.zip` (contains `.pkg`)
+- **Windows installer ZIP:** `FadedBalancerPro-<version>-win64.zip` (contains `.exe`)
 - Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`
 
 Keep technical diagnostics/check files in CI artifacts, not in public release downloads.

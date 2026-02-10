@@ -80,7 +80,7 @@ And also:
 
 ## Local verification after download
 
-Check Authenticode signature (if using signed EXE):
+Check Authenticode signature (if using signed EXE inside installer ZIP):
 
 ```powershell
 Get-AuthenticodeSignature .\FadedBalancerPro-1.6.0-win64.exe | Format-List *
