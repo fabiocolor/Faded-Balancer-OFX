@@ -48,10 +48,17 @@ jobs:
         id: packaging_mode
         shell: pwsh
         env:
+          GITHUB_REF: ${{ github.ref }}
           DISPATCH_INCLUDE_INSTALLER: ${{ github.event.inputs.include_installer }}
           RELEASE_INCLUDE_INSTALLER: ${{ vars.RELEASE_INCLUDE_INSTALLER }}
         run: |
           $includeInstaller = $false
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $includeInstaller = $true
+          }
+          if ($env:RELEASE_INCLUDE_INSTALLER -eq "false") {
+            $includeInstaller = $false
+          }
           if ($env:DISPATCH_INCLUDE_INSTALLER -eq "true" -or $env:RELEASE_INCLUDE_INSTALLER -eq "true") {
             $includeInstaller = $true
           }
@@ -186,6 +193,10 @@ jobs:
           Copy-Item -Force "docs/INSTALL_WINDOWS.md" "dist/public/INSTALL_WINDOWS.md"
           if ("${{ steps.packaging_mode.outputs.include_installer }}" -eq "true") {
             Copy-Item -Force "dist/payload/FadedBalancerPro-*-win64.exe" "dist/"
+            $installer = Get-ChildItem "dist/FadedBalancerPro-*-win64.exe" | Select-Object -First 1
+            $installerZip = Join-Path "dist" ($installer.BaseName + ".zip")
+            Compress-Archive -Path $installer.FullName -DestinationPath $installerZip -Force
+            Copy-Item -Force $installerZip "dist/public/"
           }
 
           $files = Get-ChildItem dist -File

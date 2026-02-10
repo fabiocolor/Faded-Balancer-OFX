@@ -9,17 +9,18 @@ A **film restoration plugin** for balancing RGB channels and correcting faded fi
 
 ## Download & Install
 
-**Three steps:** Download the ZIP for your system -> Extract it -> Copy one folder, then restart your video app.
+**Three steps:** Download installer ZIP -> Extract -> Run installer, then restart your video app.
 
 1. **[Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)** — open the latest release.
-2. **Download** the one file for your system:
-   - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
-   - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+2. **Download** the installer ZIP for your system:
+   - **Mac:** `FadedBalancerPro-<version>-macos.zip` (contains `.pkg`)
+   - **Windows:** `FadedBalancerPro-<version>-win64.zip` (contains `.exe`)
 3. **Install** by following:
    - **Mac:** [Install on macOS](docs/INSTALL_MACOS.md)
    - **Windows:** [Install on Windows](docs/INSTALL_WINDOWS.md)
 
-If your system blocks the download or extracted bundle, see [Install help](docs/INSTALL_HELP.md).
+Manual fallback assets are also available (`FadedBalancerPro-ofx-bundle-*.zip`) if you prefer direct file copy install.
+If your system blocks the download or extracted installer, see [Install help](docs/INSTALL_HELP.md).
 
 ---
 
@@ -53,7 +54,7 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 
 ## Quick Start (60 seconds)
 
-1. **Install** the plugin from ZIP (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
+1. **Install** the plugin from installer ZIP (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
 2. In DaVinci Resolve, open the **Color** page and add the **FadedBalancerPro** effect to your clip.
 3. Choose a **preset** (e.g. **Balanced Aggregate**) from the dropdown.
 4. Use **Channel Preview** to see which channel is most faded (Red / Green / Blue only).
