@@ -6,12 +6,12 @@
 
 ## 1. Install the plugin
 
-**Recommended:** Use the release ZIP (easiest).
+**Recommended:** Use the installer ZIP (easiest).
 
 1. Go to the [Releases](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) page.
-2. Download the ZIP for your system:
-   - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
-   - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+2. Download the installer ZIP for your system:
+   - **Mac:** `FadedBalancerPro-<version>-macos.zip`
+   - **Windows:** `FadedBalancerPro-<version>-win64.zip`
 3. Follow:
    - [Install on macOS](INSTALL_MACOS.md)
    - [Install on Windows](INSTALL_WINDOWS.md)
