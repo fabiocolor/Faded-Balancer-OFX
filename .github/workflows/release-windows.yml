@@ -81,11 +81,13 @@ jobs:
         if: steps.packaging_mode.outputs.include_installer == 'true'
         shell: pwsh
         run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = if ($tag -match '^v(.+)$') { $Matches[1] } else { $tag }
           $isccInPath = Get-Command iscc -ErrorAction SilentlyContinue
           if ($isccInPath) {
-            & $isccInPath.Source "packaging/windows/FadedBalancerPro.iss"
+            & $isccInPath.Source "/DMyAppVersion=$ver" "packaging/windows/FadedBalancerPro.iss"
           } else {
-            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "packaging/windows/FadedBalancerPro.iss"
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" "packaging/windows/FadedBalancerPro.iss"
           }
 
       - name: Stage unsigned assets
