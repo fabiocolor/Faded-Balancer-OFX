@@ -1,5 +1,6 @@
 # System files
 .DS_Store
+._*
 
 # Build artifacts
 /build/
