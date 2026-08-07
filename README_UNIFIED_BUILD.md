@@ -1,297 +1,113 @@
-# FadedBalancer PRO - Unified Multi-GPU Build
+# Faded Balancer Pro unified build
 
-> **This is the official production build.** Standalone CPU-only, Metal-only, CUDA-only, and OpenCL-only builds are deprecated.
+Faded Balancer Pro is built as one OFX plug-in containing the CPU implementation and every GPU backend available at compile time. Standalone CPU, Metal, CUDA, and OpenCL variants are not supported.
 
-## Overview
+## Backend selection
 
-The **Unified Build** creates a single plugin binary that automatically detects and uses the best available GPU backend at runtime. This is the **only supported version** of FadedBalancer Pro and provides maximum compatibility and performance across all platforms without requiring multiple plugin installations.
+The plug-in supports two GPU dispatch modes:
 
-## Supported GPU Backends
+- When an OFX host enables a GPU render action, `OFX::ImageProcessor::process()` uses the host-owned Metal, CUDA, or OpenCL buffer and queue/stream without an extra copy.
+- When a host supplies ordinary CPU image buffers, the plug-in's GPU bridge packs the requested RGBA render window, uploads it to CUDA or OpenCL, runs the same production kernel, downloads the result, and writes it back while honoring image bounds and row stride. This is the path used by the tested Nuke and Phoenix releases, which do not expose the OFX CUDA/OpenCL properties.
 
-The unified plugin supports multiple GPU backends with intelligent runtime detection:
+Set `FADED_BALANCER_GPU_BRIDGE` before launching the host to control the CPU-buffer bridge:
 
-### Priority Order
-1. **CUDA** (NVIDIA GPUs - Windows/Linux)
-   - Highest performance on NVIDIA hardware
-   - Supports GeForce, Quadro, and Tesla GPUs
-2. **Metal** (Apple GPUs - macOS)
-   - Native Apple Silicon and AMD GPU support
-   - Optimal performance on Mac
-3. **OpenCL** (AMD/Intel/NVIDIA - Cross-platform)
-   - ✅ **Verified working** with AMD RX 580 and other RDNA/CDNA GPUs
-   - Broad compatibility across GPU vendors
-   - Primary fallback for non-NVIDIA/non-Apple hardware
-4. **CPU** (All platforms)
-   - Always available fallback
-   - Full feature parity with GPU versions
+- `AUTO` or unset: try CUDA, then OpenCL, then CPU if neither GPU backend can run.
+- `CUDA`: require CUDA; the render fails instead of silently falling back to CPU.
+- `OPENCL`: require OpenCL; the render fails instead of silently falling back to CPU.
+- `OFF`: disable the bridge and use the CPU renderer for CPU-buffer actions.
 
-## Platform-Specific Behavior
+Compile-time availability is independent of host selection:
 
-### macOS
-- **Primary**: Metal (Apple Silicon, AMD GPUs)
-- **Fallback**: OpenCL (Intel GPUs, older Macs)
-- **Last Resort**: CPU
+- Metal is included on macOS when the Metal framework is present.
+- CUDA is included when CMake finds the CUDA Toolkit.
+- OpenCL is included when CMake finds OpenCL.
+- CPU is always included.
 
-### Windows
-- **Primary**: CUDA (NVIDIA GPUs)
-- **Fallback**: OpenCL (AMD, Intel, or NVIDIA without CUDA) ✅ **Verified with AMD RX 580**
-- **Last Resort**: CPU
+The current validation status is recorded in [docs/VALIDATION.md](docs/VALIDATION.md). Do not interpret successful compilation as proof that a GPU backend has run in a host.
 
-### Linux
-- **Primary**: CUDA (NVIDIA GPUs)
-- **Fallback**: OpenCL (AMD, Intel, or NVIDIA without CUDA)
-- **Last Resort**: CPU
+## Build
 
-## Building the Unified Plugin
+Requirements are CMake 3.18 or newer, a C++17 compiler, and the OpenFX headers included in this repository. CUDA builds should use CMake 3.23 or newer so the default `all-major` architecture set is available; with older CMake, pass an explicit `CMAKE_CUDA_ARCHITECTURES` list.
 
 ### macOS
 
 ```bash
-# Simple build
 ./build_unified_macos.sh
-
-# Clean build with installation
-./build_unified_macos.sh --clean --install
-
-# Debug build
-./build_unified_macos.sh --debug --install
 ```
 
-**Build Options:**
-- `--clean` - Clean build directory before building
-- `--install` - Install to `~/Library/OFX/Plugins` after building
-- `--debug` - Build with debug symbols
-- `--release` - Build in release mode (default)
+The script supports `--clean`, `--debug`, and `--release`, then installs to the system OFX directory (prompting for elevation where required). It does not implement an `--install` option because installation is already part of the script.
 
 ### Windows
 
 ```powershell
-# Using PowerShell build script
 .\build_unified.ps1
+```
 
-# Or manually with CMake
-mkdir build_unified
-cd build_unified
-cmake .. -DUSE_UNIFIED=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build . --config Release
+For Windows, first run the portable test and native GPU parity target described in the [validation matrix](docs/VALIDATION.md), then verify the installed plug-in in the intended OFX host. `OpenCL.dll` alone is not proof that the OpenCL development package was found or that a host entered the OpenCL render path.
+
+Or configure manually:
+
+```powershell
+cmake -S . -B build_unified -DUSE_UNIFIED=ON
+cmake --build build_unified --config Release
 ```
 
 ### Linux
 
 ```bash
-# Create build directory
-mkdir build_unified
-cd build_unified
-
-# Configure with CMake
-cmake .. \
-    -DUSE_UNIFIED=ON \
-    -DCMAKE_BUILD_TYPE=Release
-
-# Build
-cmake --build . -j$(nproc)
-
-# Install (optional)
-cp -R FadedBalancerPro.ofx.bundle ~/.local/share/OFX/Plugins/
+cmake -S . -B build_unified -DUSE_UNIFIED=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build_unified --parallel
 ```
 
-## CMake Build Configuration
+## Active source layout
 
-### Unified Build Options
+- `src/FadedBalancerPro_Unified.cpp`: OFX parameters, host integration, CPU path, and embedded Metal host bridge
+- `src/FadedBalancerCUDA.cu`: CUDA kernel
+- `src/FadedBalancerMetal_Kernel.h`: embedded Metal kernel source
+- `src/FadedBalancerOpenCL.cl`: OpenCL kernel source
+- `include/ofxsProcessing.h`: host-flag backend dispatch
 
-```cmake
-cmake .. \
-    -DUSE_UNIFIED=ON \          # Unified multi-GPU build (default and only supported)
-    -DCMAKE_BUILD_TYPE=Release
-```
+The parameter ABI structure is intentionally declared next to each backend boundary. The validation suite checks that field order remains identical across CPU/host, CUDA, Metal, and OpenCL implementations.
 
-> **Important:** Standalone build variants (CPU-only, Metal-only, CUDA-only, OpenCL-only) have been deprecated. The unified build is now the only supported version and is the default build configuration.
+## Bundle identity
 
-### What Gets Included
+- Plug-in ID: `com.fabiocolor.FadedBalancer`
+- Bundle: `FadedBalancerPro.ofx.bundle`
+- Display name: `Faded Balancer Pro`
 
-The unified build automatically detects available GPU libraries at compile time:
+On macOS the tested Resolve layout omits `Info.plist` by default. Other OFX hosts may require a spec-style property list; configure with `-DENABLE_MACOS_INFO_PLIST=ON` when targeting one of those hosts.
 
-- **CUDA**: Included if CUDA Toolkit is found
-- **Metal**: Included automatically on macOS
-- **OpenCL**: Included if OpenCL SDK is found
-- **CPU**: Always included as fallback
+## Logs
 
-## Plugin Naming and Compatibility
+Set `OFX_PLUGIN_LOGFILE` to choose an exact log path. Without it, the plug-in writes `FadedBalancerPro_Unified.log` under `%TEMP%` on Windows and `$TMPDIR` (or `/tmp`) on macOS/Linux.
 
-### Plugin Identifier
-All builds use the same identifier for maximum compatibility:
-```
-com.fabiocolor.FadedBalancer
-```
+The render log identifies the actual path entered, such as `processImagesMetal`, `processImagesCUDA`, `processImagesOpenCL`, `[GPUBridge][CUDA] COMPLETED`, `[GPUBridge][OpenCL] COMPLETED`, or the CPU fallback. Forced `CUDA` and `OPENCL` bridge modes fail the render if the requested backend cannot complete, so a silent CPU fallback cannot be mistaken for certification evidence.
 
-### Bundle Name
+## Verification
 
-All platforms use the same bundle name:
-- `FadedBalancerPro.ofx.bundle`
+Run the portable parity suite:
 
-## Runtime GPU Detection
-
-The plugin logs which backend is being used:
-
-```
-[FadedBalancer Unified] Using Metal backend (Apple GPU: Apple M1)
-[FadedBalancer Unified] Using CUDA backend (detected 1 NVIDIA device(s))
-[FadedBalancer Unified] Using OpenCL backend (detected 2 platform(s))  ✅ AMD RX 580 verified
-[FadedBalancer Unified] Using CPU backend (no GPU detected or available)
-```
-
-**Verified GPU Support:**
-- ✅ NVIDIA CUDA (All CUDA-capable GPUs)
-- ✅ Apple Metal (Apple Silicon, AMD GPUs on macOS)
-- ✅ AMD OpenCL (RX 580, RDNA, CDNA architectures)
-- ✅ Intel Arc OpenCL
-- ✅ CPU fallback (all platforms)
-
-## Configuration Sharing
-
-The unified plugin uses a single shared configuration:
-
-### Parameters
-All parameters are defined in [`src/FadedBalancerParams.h`](src/FadedBalancerParams.h):
-- **Main Controls**: Fade Correction, Mixing Strength, Donor Luminance
-- **Global LGGO**: Offset, Shadows, Midtones, Highlights
-- **Per-Channel LGGO**: Red, Green, Blue adjustments
-- **Channel Mixer**: RGB matrix transformation
-- **Channel Operations**: Darken/Lighten with other channels
-- **Advanced Tools**: Channel replacement, removal, isolation
-- **Output Options**: Cineon log encoding, gain
-
-### Templates
-User templates are stored in a shared location:
-- **macOS**: `~/Documents/FadedBalancerPro/Templates/`
-- **Windows**: `%USERPROFILE%\Documents\FadedBalancerPro\Templates\`
-- **Linux**: `~/Documents/FadedBalancerPro/Templates/`
-
-### Presets
-All builds include the same 10 film restoration presets:
-1. Red Compress Mid
-2. Balanced Aggregate
-3. Red Compress Hi Lift
-4. Red Comp Blue Tweak
-5. Heavy Red Crush
-6. Mild Corrective
-7. Neutral Red Mid Tweak
-8. Strong Red Compress
-9. Neg Offset Blue Cut
-10. Highlight Lift Blue Shadow
-
-## Advantages of Unified Build
-
-### For Users
-1. **Single Installation**: One plugin works everywhere
-2. **Automatic Optimization**: Always uses the fastest available GPU
-3. **Seamless Upgrades**: No need to manage multiple plugin versions
-4. **Cross-Platform Projects**: Same plugin identifier across all platforms
-
-### For Developers
-1. **Shared Codebase**: Parameters defined once in header file
-2. **Easier Maintenance**: Single source of truth for all backends
-3. **Consistent Behavior**: Same processing pipeline regardless of GPU
-4. **Better Testing**: Test all backends with one build
-
-## Technical Details
-
-### Source Files
-- **Main Implementation**: `src/FadedBalancerPro_Unified.cpp`
-- **Shared Parameters**: `src/FadedBalancerParams.h`
-- **CUDA Kernel**: `src/FadedBalancerCUDA.cu`
-- **Metal Kernel**: `src/FadedBalancerMetal_Kernel.h`
-- **OpenCL Kernel**: `src/FadedBalancerOpenCL.cl`
-
-### Compile-Time Flags
-```cpp
-#define WITH_CUDA   1  // CUDA support enabled
-#define WITH_METAL  1  // Metal support enabled (macOS only)
-#define WITH_OPENCL 1  // OpenCL support enabled
-```
-
-### Backend Detection Logic
-The plugin detects backends in this order:
-
-1. **CUDA Check**: Query `cudaGetDeviceCount()`
-2. **Metal Check**: Query `MTLCreateSystemDefaultDevice()` (macOS)
-3. **OpenCL Check**: Query `clGetPlatformIDs()`
-4. **CPU Fallback**: Always available
-
-## Performance Comparison
-
-Typical performance on 4K footage (3840×2160):
-
-| Backend | GPU | FPS (approx) | Speedup vs CPU |
-|---------|-----|--------------|----------------|
-| CUDA | NVIDIA RTX 4090 | 240+ fps | 60x |
-| CUDA | NVIDIA RTX 3080 | 180+ fps | 45x |
-| Metal | Apple M1 Max | 150+ fps | 38x |
-| Metal | Apple M1 | 90+ fps | 23x |
-| OpenCL | AMD RX 6900 XT | 120+ fps | 30x |
-| OpenCL | Intel UHD 770 | 30+ fps | 8x |
-| CPU | AMD Ryzen 9 5950X | 4 fps | 1x (baseline) |
-
-*Note: Performance varies based on complexity of parameter settings*
-
-## Troubleshooting
-
-### Plugin Not Detecting GPU
-
-**Check logs** in your host application (DaVinci Resolve, Nuke, etc.):
-- Look for `[FadedBalancer Unified]` messages
-- Verify which backend is being selected
-
-**macOS Metal Issues:**
 ```bash
-# Check if Metal is available
-system_profiler SPDisplaysDataType | grep "Metal"
+python3 tests/test_v170_pipeline.py
 ```
 
-**CUDA Issues (Windows/Linux):**
-```bash
-# Check CUDA installation
-nvidia-smi
-nvcc --version
+Then build the target bundle and test it inside the intended OFX host. A release should not claim CUDA or OpenCL execution merely because their kernels pass syntax checks.
+
+On a Windows machine with both CUDA and OpenCL development packages, execute the production kernels directly before host testing:
+
+```powershell
+cmake -S . -B build_gpu_tests -A x64 -DBUILD_GPU_TESTS=ON
+cmake --build build_gpu_tests --config Release --target test_gpu_backends
+ctest --test-dir build_gpu_tests -C Release -R gpu_backends --output-on-failure
 ```
 
-**OpenCL Issues:**
-```bash
-# macOS
-system_profiler SPDisplaysDataType | grep OpenCL
+This checks CUDA and OpenCL output against a CPU reference and against each other. It proves kernel execution on the selected devices; the plug-in log is still required to prove which path a particular OFX host entered.
 
-# Linux
-clinfo
-```
+## Installation locations
 
-### Migrating from Deprecated Standalone Builds
+- macOS system: `/Library/OFX/Plugins/`
+- macOS user test location: `~/Library/OFX/Plugins/` (set `OFX_PLUGIN_PATH` if the host does not scan it)
+- Windows: `C:\Program Files\Common Files\OFX\Plugins\`
+- Linux: `/usr/OFX/Plugins/` or a host-specific user location
 
-If you previously installed deprecated standalone variants (CPU-only, Metal-only, CUDA-only, OpenCL-only):
-
-1. **Remove all old plugin bundles** from your OFX plugins directory
-2. **Install only the unified version**: `FadedBalancerPro.ofx.bundle`
-3. **Restart your host application** to load the new unified plugin
-
-The unified plugin replaces all previous standalone builds with better performance and automatic GPU detection.
-
-**Old bundle names to remove:**
-- `FadedBalancerProCPU.ofx.bundle` (deprecated)
-- `FadedBalancerProMetal.ofx.bundle` (deprecated)
-- `FadedBalancerProCUDA.ofx.bundle` (deprecated)
-- `FadedBalancerProOpenCL.ofx.bundle` (deprecated)
-
-## Support
-
-For issues, questions, or contributions:
-- **GitHub**: https://github.com/fabiocolor/Faded-Balancer-OFX
-- **Email**: info@fabiocolor.com
-- **Documentation**: See `/docs` directory for technical details
-
-## License
-
-Released under the MIT License. See `LICENSE`.
-
----
-
-**Version**: 1.6.0
-**Last Updated**: December 2024
+Custom JSON presets are stored in `Documents/FadedBalancerPro/Templates/` for the current user.

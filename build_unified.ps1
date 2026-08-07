@@ -15,9 +15,9 @@ Write-Host "FadedBalancer Pro - Unified Build (Windows)" -ForegroundColor Cyan
 Write-Host "============================================="
 Write-Host ""
 Write-Host "Building single plugin with multi-GPU support:" -ForegroundColor Yellow
-Write-Host "  1. CUDA (NVIDIA GPUs) - Primary"
-Write-Host "  2. OpenCL (AMD/Intel GPUs) - Fallback"
-Write-Host "  3. CPU - Final Fallback"
+Write-Host "  - CUDA when found at build time and enabled by the host"
+Write-Host "  - OpenCL when found at build time and enabled by the host"
+Write-Host "  - CPU when the host does not enable a compiled GPU backend"
 Write-Host ""
 
 # Check for cmake
@@ -104,10 +104,8 @@ if ($hasOpenCL) {
 Write-Host "  OK CPU fallback: ALWAYS AVAILABLE" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "The plugin will automatically detect and use the best available backend:" -ForegroundColor Yellow
-Write-Host "  1. CUDA (if NVIDIA GPU detected)"
-Write-Host "  2. OpenCL (if AMD/Intel GPU detected)"
-Write-Host "  3. CPU (fallback if no GPU available)"
+Write-Host "The OFX host selects a backend compiled into this bundle:" -ForegroundColor Yellow
+Write-Host "  - CUDA, OpenCL, or CPU"
 Write-Host ""
 
 # Install plugin

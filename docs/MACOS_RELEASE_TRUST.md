@@ -1,6 +1,7 @@
-# macOS release and trust setup (no-cost path)
+# macOS release artifacts and trust
 
-Maintainer/CI reference only. This file is not intended for end users.
+This page explains how macOS release files are produced and what users can
+verify before installation.
 
 Workflow:
 - `.github/workflows/release-macos.yml`
@@ -13,9 +14,9 @@ Workflow:
 - Generates `MACOS_TRUST_NOTES.md` to help users handle Gatekeeper safely
 - Optional `.pkg` output (unsigned) when enabled
 
-## Triggering
+## Release publication
 
-- Push tag like `v1.6.1` to publish GitHub Release assets
+- Push tag like `v1.7.0` to publish GitHub Release assets
 - Or run manually in Actions (`macOS Release`)
 
 Optional pkg controls:
@@ -36,7 +37,7 @@ Optional:
 
 Without Apple Developer ID signing and notarization, some macOS users will still see Gatekeeper warnings.
 
-## Future upgrade path
+## Signed-release path
 
 When ready for paid Apple Developer account setup:
 1. Sign artifacts with Developer ID

@@ -1,6 +1,6 @@
 # Faded Balancer PRO
 
-![Version](https://img.shields.io/badge/version-v1.6.0-green)
+![Version](https://img.shields.io/badge/version-v1.7.0-green)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A **film restoration plugin** for balancing RGB channels and correcting faded film scans. Built for archivists, colorists, and anyone working with vintage or faded footage in DaVinci Resolve and other supported hosts.
@@ -32,6 +32,8 @@ Faded Balancer Pro corrects **chromogenic dye fading** in scanned film—the red
 *Typical faded film with magenta cast caused by cyan dye failure*
 
 **What you get:**
+- **Automatic current-frame channel analysis** that detects one shifted or compacted RGB record from the two agreeing channels
+- **Progressive two-point channel recovery** with inspectable, editable endpoints
 - **10 built-in presets** for different fading patterns (e.g. Balanced Aggregate, Mild Corrective)
 - **Custom presets** — save and load your own settings as JSON files
 - **Per-channel controls** (Lift, Gamma, Gain, Offset) for fine-tuning
@@ -46,9 +48,11 @@ Faded Balancer Pro corrects **chromogenic dye fading** in scanned film—the red
 |---|--------------------------------------|----------------------------------------------------------------------------|
 | **Where it runs** | DaVinci Resolve, Natron, Nuke, others | DaVinci Resolve only |
 | **Custom presets** | Yes (save/load JSON) | Built-in presets only |
-| **Image result** | Same processing and presets as DCTL v1.6.0 | Same |
+| **Automatic analysis** | Analyzes current source pixels, detects a uniquely imbalanced channel, and derives recovery endpoints | Sample-based target selection only |
+| **Two-point recovery** | Yes, with animatable RGB samples and selectable donor reference | Yes, using the average of the two peer channels |
+| **Image result** | DCTL v1.7 processing parity plus OFX workflow extensions | Reference v1.7 implementation |
 
-Use **Pro** if you want custom presets or use more than one host. Both give the same correction quality.
+Use **Pro** when you want the image-aware automatic workflow, inspectable recovery values, custom presets, or more than one host. Manual controls retain DCTL v1.7 correction parity.
 
 ---
 
@@ -56,11 +60,11 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 
 1. **Install** the plugin from installer ZIP (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
 2. In DaVinci Resolve, open the **Color** page and add the **FadedBalancerPro** effect to your clip.
-3. Choose a **preset** (e.g. **Balanced Aggregate**) from the dropdown.
-4. Use **Channel Preview** to see which channel is most faded (Red / Green / Blue only).
-5. Adjust **Fade Correction** (0–1) and fine-tune other sliders as needed.
+3. For a compacted channel, choose **Recovery Target: Auto** or click **Analyze Current Frame**. The OFX detects the target and fills inspectable dark/bright endpoints; you can refine them manually.
+4. Choose a **preset** (e.g. **Balanced Aggregate**) from the dropdown.
+5. Use **Channel Preview** to inspect each record and fine-tune **Fade Correction** or the channel controls.
 
-**Guided walkthrough:** [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)  
+**Guided walkthrough:** [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)
 **Problems?** See [Troubleshooting](docs/TROUBLESHOOTING.md). The plugin writes a log file that helps diagnose issues.
 
 ## Preset System
@@ -78,9 +82,11 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 - **[Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)** — Install and first steps
 - **[Install on macOS](docs/INSTALL_MACOS.md)** — Simple step-by-step install
 - **[Install on Windows](docs/INSTALL_WINDOWS.md)** — Simple step-by-step install
+- **[Validation Matrix](docs/VALIDATION.md)** — Tested hosts, backends, and release boundaries
 - **[Install help](docs/INSTALL_HELP.md)** — If your Mac or Windows blocks the download or bundle
 - **[Preset Guide](docs/PRESET_GUIDE.md)** — The 10 built-in presets with examples
 - **[Parameter Reference](docs/PARAMETER_REFERENCE.md)** — All controls explained
+- **[Channel Recovery](docs/CHANNEL_RECOVERY.md)** — Two-point recovery workflow and OFX extensions
 - **[FAQ](docs/FAQ.md)** — Common questions
 - **[Background: Film Fading](docs/BACKGROUND_FILM_FADING.md)** — Why film fades and how the plugin helps
 - **[Workflows](docs/WORKFLOWS.md)** — Restoration techniques and best practices
@@ -88,22 +94,22 @@ Use **Pro** if you want custom presets or use more than one host. Both give the 
 
 ---
 
-## Hosts and performance
+## Host targets
 
-**Works in:** DaVinci Resolve 18+, Phoenix, Vegas Pro 23+, Natron, Nuke, and other OFX hosts. The plugin uses GPU when available (Metal on Mac, CUDA or OpenCL on Windows) and falls back to CPU otherwise.
+The plug-in targets DaVinci Resolve and other hosts implementing the required OFX image-effect APIs. Version 1.7 has completed installed-host renders in DaVinci Resolve Studio, Nuke Indie, Phoenix Finish, and DIAMANT-Film on the host versions listed in the [validation matrix](docs/VALIDATION.md). Do not extend those results to unlisted versions or backends without another installed-host render. GPU use is selected by the host, with CPU fallback when the host does not enable a compiled GPU backend.
 
 ---
 
 ## Support
 
-**Found an issue?** 
+**Found an issue?**
 
 **⚠️ IMPORTANT: Before reporting issues, always check the plugin log file first!**
 
 The plugin automatically creates a detailed log file (`FadedBalancerPro_Unified.log`) that contains comprehensive information about plugin loading, initialization, and rendering. This log file will show the exact cause of most issues.
 
 **Log file location:**
-- **Default**: `FadedBalancerPro_Unified.log` (in the directory where the host application was launched)
+- **Default**: `%TEMP%\FadedBalancerPro_Unified.log` on Windows; `$TMPDIR/FadedBalancerPro_Unified.log` (or `/tmp/FadedBalancerPro_Unified.log`) on macOS/Linux
 - **Recommended**: Set a fixed location via `OFX_PLUGIN_LOGFILE` environment variable
   - **Windows**: `C:\Users\<YourUsername>\FadedBalancerPro_Unified.log`
   - **macOS/Linux**: `~/FadedBalancerPro_Unified.log`
@@ -128,7 +134,7 @@ After setting the environment variable, restart your host application.
 
 See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed instructions on using logs for debugging.
 
-**Report issues:** [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)  
+**Report issues:** [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
 **Questions?** See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) or start a discussion.
 
 **Contact:** info@fabiocolor.com · [fabiocolor.com](https://fabiocolor.com)

@@ -9,6 +9,11 @@
 
 // Parameter struct matching CPU/Metal/CUDA implementations
 typedef struct {
+  int rangeRecoveryMode;
+  int rangeRecoveryReference;
+  float rangeRecoveryDarkR, rangeRecoveryDarkG, rangeRecoveryDarkB;
+  float rangeRecoveryBrightR, rangeRecoveryBrightG, rangeRecoveryBrightB;
+  float rangeRecoveryStrength, rangeRecoveryMaxGain;
   float fadeCorrection;
   float globalOffset, globalShadows, globalMidtones, globalHighlights;
   float redOffset, redShadows, redMidtones, redHighlights;
@@ -29,35 +34,144 @@ typedef struct {
 } FadedBalancerParams;
 
 // Device functions
-inline float safe_pow(float x, float y) {
-  return pow(fmax(x, 1e-9f), y);
+inline float safeSignedPow(float value, float exponent) {
+  if (!isfinite(value) || !isfinite(exponent) || fabs(exponent - 1.0f) <= 1e-7f)
+    return value;
+  float magnitude = pow(fabs(value), exponent);
+  if (!isfinite(magnitude)) return value;
+  return value < 0.0f ? -magnitude : magnitude;
+}
+
+inline float recoveryChannelValue(float3 value, int channel) {
+  return channel == 0 ? value.x : (channel == 1 ? value.y : value.z);
+}
+
+inline float recoveryReferenceValue(float3 value, int channel, int reference) {
+  int explicitChannel = reference - 1;
+  if (explicitChannel >= 0 && explicitChannel <= 2 && explicitChannel != channel)
+    return recoveryChannelValue(value, explicitChannel);
+  if (channel == 0) return 0.5f * (value.y + value.z);
+  if (channel == 1) return 0.5f * (value.x + value.z);
+  return 0.5f * (value.x + value.y);
+}
+
+inline int recoveryTargetChannel(float3 darkSample, float3 brightSample,
+                                 int mode, int reference, int brightReady) {
+  if (mode >= 2 && mode <= 4) return mode - 2;
+  if (mode != 1) return -1;
+  float dark[3] = {darkSample.x, darkSample.y, darkSample.z};
+  float bright[3] = {brightSample.x, brightSample.y, brightSample.z};
+  float scores[3] = {0.0f, 0.0f, 0.0f};
+  for (int channel = 0; channel < 3; ++channel) {
+    int peerA = channel == 0 ? 1 : 0;
+    int peerB = channel == 2 ? 1 : 2;
+    if (channel == 1) peerB = 2;
+    if (!brightReady) {
+      float peerMin = fmin(dark[peerA], dark[peerB]);
+      float peerMax = fmax(dark[peerA], dark[peerB]);
+      scores[channel] = fmax(0.0f,
+          fmax(peerMin - dark[channel], dark[channel] - peerMax));
+    } else {
+      float spans[3] = {bright[0] - dark[0], bright[1] - dark[1],
+                        bright[2] - dark[2]};
+      float referenceSpan = recoveryReferenceValue(brightSample, channel, reference) -
+                            recoveryReferenceValue(darkSample, channel, reference);
+      if (spans[channel] <= 1e-6f || referenceSpan <= 1e-6f) continue;
+      float spanMargin = (fmin(spans[peerA], spans[peerB]) - spans[channel]) /
+                         referenceSpan;
+      float darkMargin = (fmin(dark[peerA], dark[peerB]) - dark[channel]) /
+                         referenceSpan;
+      float brightMargin = (fmin(bright[peerA], bright[peerB]) - bright[channel]) /
+                           referenceSpan;
+      scores[channel] = fmax(0.0f, fmax(spanMargin,
+                                       fmin(darkMargin, brightMargin)));
+    }
+  }
+  for (int channel = 0; channel < 3; ++channel) {
+    if (scores[channel] > 0.02f &&
+        scores[channel] > scores[(channel + 1) % 3] + 1e-6f &&
+        scores[channel] > scores[(channel + 2) % 3] + 1e-6f)
+      return channel;
+  }
+  return -1;
+}
+
+inline float3 applyRangeRecovery(float3 color,
+                                 __private const FadedBalancerParams *params) {
+  if (params->rangeRecoveryMode == 0 || params->rangeRecoveryStrength <= 0.0f ||
+      !isfinite(params->rangeRecoveryStrength) ||
+      !isfinite(params->rangeRecoveryMaxGain)) return color;
+  float3 darkSample = (float3)(params->rangeRecoveryDarkR,
+      params->rangeRecoveryDarkG, params->rangeRecoveryDarkB);
+  float3 brightSample = (float3)(params->rangeRecoveryBrightR,
+      params->rangeRecoveryBrightG, params->rangeRecoveryBrightB);
+  if (!all(isfinite(darkSample)) || !all(isfinite(brightSample))) return color;
+  float darkDistance = fmax(fabs(darkSample.x),
+      fmax(fabs(darkSample.y), fabs(darkSample.z)));
+  if (darkDistance <= 1e-6f) return color;
+  float brightDistance = fmax(fabs(brightSample.x - 1.0f),
+      fmax(fabs(brightSample.y - 1.0f), fabs(brightSample.z - 1.0f)));
+  int brightReady = brightDistance > 1e-6f;
+  if (brightReady && (brightSample.x <= darkSample.x + 1e-6f ||
+      brightSample.y <= darkSample.y + 1e-6f ||
+      brightSample.z <= darkSample.z + 1e-6f)) return color;
+  int channel = recoveryTargetChannel(darkSample, brightSample,
+      params->rangeRecoveryMode, params->rangeRecoveryReference, brightReady);
+  if (channel < 0) return color;
+  float input = recoveryChannelValue(color, channel);
+  float referenceBlack = recoveryReferenceValue(
+      darkSample, channel, params->rangeRecoveryReference);
+  float darkOffset = referenceBlack - recoveryChannelValue(darkSample, channel);
+  float mapped = input + darkOffset;
+  if (brightReady) {
+    float referenceWhite = recoveryReferenceValue(
+        brightSample, channel, params->rangeRecoveryReference);
+    float targetSpan = recoveryChannelValue(brightSample, channel) +
+                       darkOffset - referenceBlack;
+    float referenceSpan = referenceWhite - referenceBlack;
+    if (targetSpan <= 1e-6f || referenceSpan <= 1e-6f) return color;
+    float rawGain = referenceSpan / targetSpan;
+    if (!isfinite(rawGain) || rawGain <= 0.0f) return color;
+    float gain = fmin(rawGain, fmax(1.0f,
+        fmin(params->rangeRecoveryMaxGain, 8.0f)));
+    mapped = referenceBlack + (mapped - referenceBlack) * gain;
+  }
+  float strength = clamp(params->rangeRecoveryStrength, 0.0f, 1.0f);
+  float output = input + strength * (mapped - input);
+  if (!isfinite(output) && isfinite(input)) return color;
+  if (channel == 0) color.x = output;
+  else if (channel == 1) color.y = output;
+  else color.z = output;
+  return color;
 }
 
 inline float3 applyLGGO(float3 rgb, float3 offset, float3 shadows,
                         float3 midtones, float3 highlights) {
   rgb += offset;
   rgb += shadows;
-  rgb.x = safe_pow(rgb.x, 1.0f / midtones.x);
-  rgb.y = safe_pow(rgb.y, 1.0f / midtones.y);
-  rgb.z = safe_pow(rgb.z, 1.0f / midtones.z);
+  rgb.x = safeSignedPow(rgb.x, 1.0f / midtones.x);
+  rgb.y = safeSignedPow(rgb.y, 1.0f / midtones.y);
+  rgb.z = safeSignedPow(rgb.z, 1.0f / midtones.z);
   rgb *= highlights;
   return rgb;
 }
 
 inline float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
-  if (fadeCorrection <= 0.0f)
+  if (fadeCorrection <= 0.0f || !isfinite(fadeCorrection))
     return rgb;
 
+  float amount = clamp(fadeCorrection, 0.0f, 1.0f);
   float luma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
-  float contrastedLuma = luma * luma * (3.0f - 2.0f * luma);
-  float finalLuma = luma + (contrastedLuma - luma) * fadeCorrection;
+  float boundedLuma = clamp(luma, 0.0f, 1.0f);
+  float contrastedLuma = boundedLuma * boundedLuma * (3.0f - 2.0f * boundedLuma);
+  float finalLuma = luma + (contrastedLuma - boundedLuma) * amount;
 
-  float satScale = 1.0f + fadeCorrection;
+  float satScale = 1.0f + amount * amount;
   float3 lumaVec = (float3)(luma, luma, luma);
   float3 newRgb = lumaVec + (rgb - lumaVec) * satScale;
 
   float newLuma = newRgb.x * 0.2126f + newRgb.y * 0.7152f + newRgb.z * 0.0722f;
-  if (newLuma > 1e-9f) {
+  if (fabs(newLuma) > 1e-9f) {
     float lumaScale = finalLuma / newLuma;
     rgb = newRgb * lumaScale;
   }
@@ -66,22 +180,29 @@ inline float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
 
 inline float3 applyChannelMixer(float3 rgb, float redOutGreenIn, float redOutBlueIn,
                                 float greenOutRedIn, float greenOutBlueIn,
-                                float blueOutRedIn, float blueOutGreenIn) {
+                                float blueOutRedIn, float blueOutGreenIn,
+                                float donorLuminance, float mask) {
   float3 newRgb;
-  newRgb.x = rgb.x * 1.0f + rgb.y * redOutGreenIn + rgb.z * redOutBlueIn;
-  newRgb.y = rgb.x * greenOutRedIn + rgb.y * 1.0f + rgb.z * greenOutBlueIn;
-  newRgb.z = rgb.x * blueOutRedIn + rgb.y * blueOutGreenIn + rgb.z * 1.0f;
-  return newRgb;
+  newRgb.x = rgb.x + (rgb.y * redOutGreenIn + rgb.z * redOutBlueIn) * donorLuminance;
+  newRgb.y = rgb.y + (rgb.x * greenOutRedIn + rgb.z * greenOutBlueIn) * donorLuminance;
+  newRgb.z = rgb.z + (rgb.x * blueOutRedIn + rgb.y * blueOutGreenIn) * donorLuminance;
+  return rgb + (newRgb - rgb) * mask;
+}
+
+inline float mixingTonalMask(float3 rgb, float shadowStrength,
+                             float highlightStrength) {
+  float luma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
+  float bounded = clamp(luma, 0.0f, 1.0f);
+  float highlightMask = bounded * bounded;
+  return clamp((1.0f - highlightMask) * shadowStrength +
+               highlightMask * highlightStrength, 0.0f, 1.0f);
 }
 
 inline float3 applyEnhancedMixing(
     float3 rgb, int redDarkenWith, int redLightenWith, int greenDarkenWith,
     int greenLightenWith, int blueDarkenWith, int blueLightenWith,
     float shadowStrength, float highlightStrength, float donorLuminance) {
-  float luma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
-  float shadowMask = (1.0f - luma * luma) * shadowStrength;
-  float highlightMask = (luma * luma) * highlightStrength;
-  float mixingMask = fmax(0.0f, fmin(shadowMask + highlightMask, 1.0f));
+  float mixingMask = mixingTonalMask(rgb, shadowStrength, highlightStrength);
 
   float3 originalRGB = rgb;
   float3 mixedRGB = rgb;
@@ -133,22 +254,14 @@ inline float3 applyEnhancedMixing(
 inline float3 applyChannelReplacement(float3 rgb, int copyRedSource,
                                       int copyGreenSource,
                                       int copyBlueSource) {
-  if (copyRedSource == 1)
-    rgb.x = rgb.y; // Red from green
-  else if (copyRedSource == 2)
-    rgb.x = rgb.z; // Red from blue
-
-  if (copyGreenSource == 1)
-    rgb.y = rgb.x; // Green from red
-  else if (copyGreenSource == 2)
-    rgb.y = rgb.z; // Green from blue
-
-  if (copyBlueSource == 1)
-    rgb.z = rgb.x; // Blue from red
-  else if (copyBlueSource == 2)
-    rgb.z = rgb.y; // Blue from green
-
-  return rgb;
+  float3 result = rgb;
+  if (copyRedSource == 1) result.x = rgb.y;
+  else if (copyRedSource == 2) result.x = rgb.z;
+  if (copyGreenSource == 1) result.y = rgb.x;
+  else if (copyGreenSource == 2) result.y = rgb.z;
+  if (copyBlueSource == 1) result.z = rgb.x;
+  else if (copyBlueSource == 2) result.z = rgb.y;
+  return result;
 }
 
 inline float3 applyChannelRemoval(float3 rgb, int channelRemovalMode) {
@@ -174,18 +287,15 @@ inline float3 applyChannelIsolation(float3 rgb, int isolationMode) {
   return rgb;
 }
 
-inline float linearToCineon(float linear) {
-  if (linear <= 0.0f)
-    return 0.0f;
-  float mapped =
-      (1023.0f * (0.30102999566f * log10(linear * 0.9f) + 0.66666666667f)) /
-      1023.0f;
-  return fmax(0.0f, fmin(mapped, 1.0f));
+inline float diagnosticLogPreview(float value) {
+  if (isnan(value) || value <= 0.0f) return 0.0f;
+  if (isinf(value)) return 1.0f;
+  return 1.0f - 1.0f / (1.0f + value);
 }
 
-inline float3 linearToCineonRGB(float3 linear) {
-  return (float3)(linearToCineon(linear.x), linearToCineon(linear.y),
-                  linearToCineon(linear.z));
+inline float3 diagnosticLogPreviewRGB(float3 value) {
+  return (float3)(diagnosticLogPreview(value.x), diagnosticLogPreview(value.y),
+                  diagnosticLogPreview(value.z));
 }
 
 inline void applyPreset(int preset, __private FadedBalancerParams *params) {
@@ -291,11 +401,9 @@ __kernel void FadedBalancerKernel(
   // Apply preset (non-destructive local modification)
   FadedBalancerParams localParams = *params;
   applyPreset(localParams.preset, &localParams);
+  rgb = applyRangeRecovery(rgb, &localParams);
 
-  // Store original luminance for optional preservation
-  float preChannelLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
-
-  // === v1.6.0 PROCESSING PIPELINE ===
+  // === v1.7.0 PROCESSING PIPELINE ===
 
   // 1. Global adjustments
   float3 globalOffset = (float3)(localParams.globalOffset, localParams.globalOffset, localParams.globalOffset);
@@ -308,6 +416,8 @@ __kernel void FadedBalancerKernel(
   // 2. Fade correction
   rgb = applyFadeCorrection(rgb, localParams.fadeCorrection);
 
+  float preChannelLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
+
   // 3. Per-channel processing
   rgb = applyLGGO(
       rgb,
@@ -319,16 +429,20 @@ __kernel void FadedBalancerKernel(
   // 4. Luminance preservation (optional)
   if (localParams.preserveLuminance) {
     float postChannelLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
-    if (postChannelLuma > 1e-9f) {
+    if (fabs(postChannelLuma) > 1e-9f) {
       float lumaScale = preChannelLuma / postChannelLuma;
       rgb *= lumaScale;
     }
   }
 
+  float mixingMask = mixingTonalMask(rgb, params->mixingShadowsStrength,
+                                     params->mixingHighlightsStrength);
+
   // 5. Channel Mixer
   rgb = applyChannelMixer(rgb, params->redOutGreenIn, params->redOutBlueIn,
                           params->greenOutRedIn, params->greenOutBlueIn,
-                          params->blueOutRedIn, params->blueOutGreenIn);
+                          params->blueOutRedIn, params->blueOutGreenIn,
+                          params->donorLuminanceAdjust, mixingMask);
 
   // 6. Enhanced Channel Mixing (using local preset modified blueDarkenWith if applicable)
   int blueDarkenWith_l = params->blueDarkenWith;
@@ -353,15 +467,10 @@ __kernel void FadedBalancerKernel(
   // 9. Channel Isolation
   rgb = applyChannelIsolation(rgb, localParams.channelIsolation);
 
-  // 10. Optional Cineon log output
+  // 10. Optional diagnostic log preview
   if (localParams.outputToCineon) {
-    rgb = linearToCineonRGB(rgb);
+    rgb = diagnosticLogPreviewRGB(rgb);
   }
-
-  // Clamp to valid range
-  rgb.x = fmax(0.0f, fmin(rgb.x, 4.0f));
-  rgb.y = fmax(0.0f, fmin(rgb.y, 4.0f));
-  rgb.z = fmax(0.0f, fmin(rgb.z, 4.0f));
 
   // Write output
   p_Output[index] = rgb.x;

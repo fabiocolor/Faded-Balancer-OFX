@@ -22,6 +22,11 @@ endif()
 # Set to ON for development (default), OFF for release builds
 # Users can still enable/disable via OFX_PLUGIN_LOGFILE and OFX_PLUGIN_DISABLE_LOG env vars
 option(ENABLE_LOGGING_BY_DEFAULT "Enable logging by default (ON for dev, OFF for release)" ON)
+option(BUILD_GPU_TESTS "Build native CUDA/OpenCL backend smoke tests" OFF)
+set(PLUGIN_IDENTIFIER_OVERRIDE "" CACHE STRING
+  "Test-only OFX identifier override used to avoid collisions with an installed production bundle")
+set(PLUGIN_NAME_OVERRIDE "" CACHE STRING
+  "Test-only OFX display-name override used to distinguish an isolated host test bundle")
 if(ENABLE_LOGGING_BY_DEFAULT)
   add_definitions(-DENABLE_LOGGING_BY_DEFAULT=1)
   message(STATUS "Logging: ENABLED by default (development mode)")
@@ -37,8 +42,19 @@ set(SOURCE_FILE "src/FadedBalancerPro_Unified.cpp")
 find_package(CUDAToolkit QUIET)
 if(CUDAToolkit_FOUND)
   message(STATUS "  CUDA support: ENABLED (NVIDIA GPUs)")
+  # Choose every major architecture supported by the installed toolkit unless
+  # the packager supplied an explicit list.  This must be set before enabling
+  # CUDA; otherwise CMake caches the compiler's local default (often one old
+  # architecture) and release binaries silently lose broad device coverage.
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.23")
+      set(CMAKE_CUDA_ARCHITECTURES "all-major" CACHE STRING "CUDA architectures")
+    else()
+      message(FATAL_ERROR
+        "CUDA builds with CMake older than 3.23 must set CMAKE_CUDA_ARCHITECTURES explicitly")
+    endif()
+  endif()
   enable_language(CUDA)
-  set(CMAKE_CUDA_ARCHITECTURES "50;60;70;75;80;86;89" CACHE STRING "CUDA architectures")
   list(APPEND SOURCE_FILE "src/FadedBalancerCUDA.cu")
   add_definitions(-DWITH_CUDA=1)
 else()
@@ -81,6 +97,14 @@ add_library(FadedBalancerPro MODULE
   lib/ofxsPropertyValidation.cpp)
 
 target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
+if(PLUGIN_IDENTIFIER_OVERRIDE)
+  target_compile_definitions(FadedBalancerPro PRIVATE
+    FADED_BALANCER_PLUGIN_IDENTIFIER="${PLUGIN_IDENTIFIER_OVERRIDE}")
+endif()
+if(PLUGIN_NAME_OVERRIDE)
+  target_compile_definitions(FadedBalancerPro PRIVATE
+    FADED_BALANCER_PLUGIN_NAME="${PLUGIN_NAME_OVERRIDE}")
+endif()
 
 if(CUDAToolkit_FOUND)
   target_link_libraries(FadedBalancerPro PRIVATE CUDA::cudart)
@@ -98,6 +122,23 @@ if(UNIFIED_HAS_METAL)
 endif()
 if(OpenCL_FOUND)
   target_link_libraries(FadedBalancerPro PRIVATE OpenCL::OpenCL)
+  target_compile_definitions(FadedBalancerPro PRIVATE CL_TARGET_OPENCL_VERSION=120)
+endif()
+
+if(BUILD_GPU_TESTS)
+  if(NOT CUDAToolkit_FOUND OR NOT OpenCL_FOUND)
+    message(FATAL_ERROR "BUILD_GPU_TESTS requires both CUDA and OpenCL")
+  endif()
+  add_executable(test_gpu_backends
+    tests/test_gpu_backends.cu
+    src/FadedBalancerCUDA.cu)
+  target_include_directories(test_gpu_backends PRIVATE src)
+  target_compile_definitions(test_gpu_backends PRIVATE CL_TARGET_OPENCL_VERSION=120)
+  target_link_libraries(test_gpu_backends PRIVATE CUDA::cudart OpenCL::OpenCL)
+  set_target_properties(test_gpu_backends PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+  enable_testing()
+  add_test(NAME gpu_backends
+    COMMAND test_gpu_backends "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl")
 endif()
 
 # Reduce symbol visibility by default
@@ -120,7 +161,7 @@ if(APPLE)
     PREFIX ""
     SUFFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${BUNDLE_MACOS_DIR}")
-  
+
   # Always link Foundation and CoreGraphics
   find_library(FOUNDATION_FRAMEWORK Foundation)
   find_library(COREGRAPHICS_FRAMEWORK CoreGraphics)
@@ -140,30 +181,28 @@ if(APPLE)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl" "${BUNDLE_RESOURCES_DIR}/FadedBalancerOpenCL.cl"
       VERBATIM)
   endif()
-  
-  # Info.plist generation for macOS (required by OFX spec, but Resolve may ignore plugins with it)
-  # Make it optional via CMake option to maintain Resolve compatibility
-  # Note: OFX spec requires Info.plist for macOS, but DaVinci Resolve has a quirk where it ignores plugins with Info.plist
-  option(ENABLE_MACOS_INFO_PLIST "Generate Info.plist for macOS bundle (required by OFX spec, but may cause Resolve to ignore plugin)" OFF)
-  
+
+  # The Resolve-tested bundle layout omits Info.plist. Enable it when targeting
+  # a host that expects the property-list form of the macOS OFX bundle spec.
+  option(ENABLE_MACOS_INFO_PLIST "Generate Info.plist for hosts that require it" OFF)
+
   if(ENABLE_MACOS_INFO_PLIST)
     set(PLUGIN_NAME "FadedBalancerPro")
     set(PLUGIN_EXE "FadedBalancerPro.ofx")
     set(BUNDLE_IDENTIFIER "com.fabiocolor.FadedBalancer")
     set(BUNDLE_SIGNATURE "????")
-    set(PLUGIN_VERSION "1.6.0")
-    
+    set(PLUGIN_VERSION "1.7.0")
+
     configure_file(
       "${CMAKE_SOURCE_DIR}/Info.plist.in"
       "${BUNDLE_CONTENTS_DIR}/Info.plist"
       @ONLY
     )
-    message(STATUS "Info.plist will be generated for macOS (may affect Resolve compatibility)")
+    message(STATUS "Info.plist will be generated for macOS")
   else()
-    # Intentionally avoid Info.plist/PkgInfo as some hosts (Resolve) may ignore plugins with these present
-    message(STATUS "Info.plist NOT generated for macOS (Resolve compatibility mode)")
+    message(STATUS "Info.plist NOT generated for macOS (Resolve-tested layout)")
   endif()
-  
+
   add_custom_command(TARGET FadedBalancerPro POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BUNDLE_CONTENTS_DIR}"
     VERBATIM)
