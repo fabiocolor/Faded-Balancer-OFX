@@ -38,7 +38,15 @@ The plugin also works in other hosts such as Natron and Nuke.
 
 ---
 
-## 3. Start with a preset
+## 3. Let Pro analyze the current frame
+
+For footage with a suspected single-channel imbalance, park on a representative frame and click **Analyze Current Frame**. A successful analysis visibly resolves Recovery Target to Red, Green, or Blue and fills editable dark/bright recovery samples. If the evidence is ambiguous, recovery stays Off.
+
+See [Channel Recovery](CHANNEL_RECOVERY.md) for the analysis and fail-closed rules.
+
+---
+
+## 4. Start with a preset
 
 Choose a preset from the Preset dropdown. A good starting point for most scans is:
 - Balanced Aggregate
@@ -47,7 +55,7 @@ Presets update the UI sliders so you can see and adjust the exact values.
 
 ---
 
-## 4. Diagnose with Channel Preview
+## 5. Diagnose with Channel Preview
 
 Use Channel Preview to inspect damage by channel:
 - Red Only: often most faded in magenta casts
@@ -58,13 +66,13 @@ Return to Normal after diagnosis.
 
 ---
 
-## 5. Control intensity
+## 6. Control intensity
 
 Use the Fade Correction slider (0.0 to 1.0) to set the overall correction strength.
 
 ---
 
-## 6. Fine-tune with LGGO and Mixing
+## 7. Fine-tune with LGGO and Mixing
 
 - Use Global LGGO (Lift, Gamma, Gain, Offset) for overall balance
 - Use per-channel LGGO for targeted fixes
@@ -73,7 +81,7 @@ Use the Fade Correction slider (0.0 to 1.0) to set the overall correction streng
 
 ---
 
-## 7. Save a custom preset
+## 8. Save a custom preset
 
 1. Enter a name in Preset Name
 2. Click Save Preset
@@ -88,10 +96,10 @@ Custom preset locations:
 
 ## Verify GPU backend
 
-The unified plugin automatically selects the fastest available backend. Check the plugin log file for backend selection information.
+The OFX host selects one of the backends compiled into the unified plug-in. Check the plug-in log for the processing path actually entered.
 
 **Finding the log file:**
-- **Default location**: `FadedBalancerPro_Unified.log` (in the directory where the host application was launched)
+- **Default location**: `%TEMP%\FadedBalancerPro_Unified.log` on Windows; `$TMPDIR/FadedBalancerPro_Unified.log` or `/tmp/FadedBalancerPro_Unified.log` on macOS/Linux
 - **Recommended**: Set a fixed location via `OFX_PLUGIN_LOGFILE` environment variable (see [Troubleshooting Guide](TROUBLESHOOTING.md))
 
 **What to look for in the log:**

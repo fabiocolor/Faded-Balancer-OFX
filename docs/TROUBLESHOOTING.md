@@ -2,6 +2,8 @@
 
 [Home](../README.md) | [Quick Start](QUICK_START_TUTORIAL.md) | [FAQ](FAQ.md) | [Parameter Reference](PARAMETER_REFERENCE.md)
 
+Validating Windows CUDA or OpenCL? Use the [validation matrix](VALIDATION.md) so each run has an isolated log and comparable evidence.
+
 ---
 
 ## My Mac blocks the downloaded plugin
@@ -22,9 +24,10 @@
 
 ### Finding the Log File
 
-The plugin automatically creates a log file when it loads. By default, it's located at:
+The plugin automatically creates a log file when it loads. By default, it is located at:
 
-- **Default location**: `FadedBalancerPro_Unified.log` (in the current working directory where the host application was launched)
+- **Windows**: `%TEMP%\FadedBalancerPro_Unified.log`
+- **macOS/Linux**: `$TMPDIR/FadedBalancerPro_Unified.log`, or `/tmp/FadedBalancerPro_Unified.log` when `TMPDIR` is unset
 - **Custom location**: Set via `OFX_PLUGIN_LOGFILE` environment variable
 
 **Recommended: Set a fixed log file location**
@@ -44,11 +47,6 @@ export OFX_PLUGIN_LOGFILE="$HOME/FadedBalancerPro_Unified.log"
 
 After setting the environment variable, restart your host application. The log file will be created at the specified location.
 
-**Common log file locations (if not set):**
-- **macOS**: Usually in `~/` or the directory where you launched the application
-- **Windows**: Usually in `C:\Users\<YourUsername>\` or the directory where you launched the application
-- **Linux**: Usually in `~/` or the directory where you launched the application
-
 ### What to Look For in Logs
 
 The log file contains comprehensive information about:
@@ -59,7 +57,7 @@ The log file contains comprehensive information about:
 4. **Context Description** - `[FadedBalancerUnified] Factory::describeInContext()` - Shows parameter definitions
 5. **Instance Creation** - `[FadedBalancerUnified] Factory::createInstance()` - Shows plugin instance creation
 6. **Constructor** - `[FadedBalancerUnified] Constructor` - Shows clip and parameter fetching
-7. **Rendering** - `[FadedBalancerUnified] render:` - Shows render operations and GPU backend selection
+7. **Rendering** - `[FadedBalancerUnified] render:` - Shows render operations and backend dispatch
 8. **Errors** - `ERROR :` - Shows any errors with full context
 
 ### Log File Format
@@ -74,7 +72,7 @@ Each log entry includes:
 ```
 [14:43:20] [FadedBalancerUnified] getPluginIDs() - Plugin discovery started
 [14:43:20] [FadedBalancerUnified] Plugin ID: com.fabiocolor.FadedBalancer
-[14:43:20] [FadedBalancerUnified] Version: 1.6
+[14:43:20] [FadedBalancerUnified] Version: 1.7
 [14:43:20] [FadedBalancerUnified] Factory::load() - Plugin loading started
 [14:43:20] [FadedBalancerUnified] Host Information:
 [14:43:20] [FadedBalancerUnified]   Host Name: DaVinciResolve
@@ -100,7 +98,7 @@ If you want to disable logging (not recommended during development):
 **First step: Check the log file!** Look for:
 - `[FadedBalancerUnified] getPluginIDs()` - If this appears, the plugin is being discovered
 - `[FadedBalancerUnified] Factory::load()` - If this appears, the plugin is loading
-- `[FadedBalancer Unified] Using <backend> backend` - Shows which GPU backend is active
+- `processImagesMetal`, `processImagesCUDA`, `processImagesOpenCL`, or `CPU fallback active` - Shows the path actually entered
 - Any `ERROR :` messages indicating what failed
 
 If the log file doesn't exist or shows errors:
@@ -110,14 +108,14 @@ If the log file doesn't exist or shows errors:
 - **Remove any deprecated standalone variants** (CPU-only, Metal-only, CUDA-only, OpenCL-only) to avoid conflicts
 - Ensure you're using the unified build: `FadedBalancerPro.ofx.bundle`
 
-### GPU Backend Not Detected
+### GPU backend not enabled by the host
 
-If the plugin uses CPU fallback instead of your GPU:
+The build determines which backends exist in the bundle; the OFX host determines which compiled backend is used for a render. If the plug-in uses CPU instead of your GPU:
 
 **For AMD GPUs (RX 500/580, RDNA/CDNA):**
 - Ensure AMD GPU drivers are installed with OpenCL support
-- Plugin will automatically detect and use OpenCL backend ✅
-- Verify in log file: `[FadedBalancer Unified] Using OpenCL backend`
+- Confirm the installed bundle was built with OpenCL and that the host enables OpenCL rendering
+- Verify the actual path in the log: `processImagesOpenCL: Starting OpenCL render`
 
 **For NVIDIA GPUs:**
 - Install CUDA Toolkit (v11.0 or higher)
@@ -125,39 +123,35 @@ If the plugin uses CPU fallback instead of your GPU:
 
 **For Intel Arc/UHD GPUs:**
 - Install Intel Arc GPU drivers with OpenCL support
-- Check log file for `[FadedBalancer Unified] Using OpenCL backend` message
+- Check the log for `processImagesOpenCL: Starting OpenCL render`
 
 Common paths:
 - macOS: `~/Library/OFX/Plugins/` or `/Library/OFX/Plugins/`
 - Windows: `C:\Program Files\Common Files\OFX\Plugins\`
 - Linux: `~/.local/share/OFX/Plugins/` or `/usr/OFX/Plugins/`
 
-## GPU backend not detected
+## Confirming the render backend
 
 **First step: Check the log file!** Look for:
-- `[FadedBalancerUnified] Using CUDA backend` - CUDA is active
-- `[FadedBalancerUnified] Using Metal backend` - Metal is active
-- `[FadedBalancerUnified] Using OpenCL backend` - OpenCL is active
-- `[FadedBalancerUnified] Using CPU backend` - CPU fallback is active
+- `processImagesCUDA: Starting CUDA processing` - CUDA path entered
+- `processImagesMetal: Starting Metal processing` - Metal path entered
+- `processImagesOpenCL: Starting OpenCL render` - OpenCL path entered
+- `multiThreadProcessImages: CPU fallback active` - CPU path entered
 - `[FadedBalancerUnified] Factory::describe()` - Check GPU support declarations
 
-The **unified plugin** (the only supported version) automatically detects and uses the fastest available GPU backend:
-- **CUDA** (Windows/Linux with NVIDIA GPUs) - Best performance on NVIDIA hardware
-- **Metal** (macOS) - Optimized for Apple Silicon and AMD GPUs
-- **OpenCL** (AMD/Intel/NVIDIA) - Broad cross-platform compatibility
-- **CPU fallback** - Always available, full feature parity
+The unified plug-in advertises the backends compiled into it. The host selects one for each render action; CPU is always available.
 
 **If GPU acceleration is not working:**
 
 1. **Check the log file first** - Look for GPU initialization messages and any errors
-2. **Verify backend selection** - The log will show which backend was selected and why
+2. **Verify backend dispatch** - The log will show which processing function actually ran
 
-1. **Verify you have the unified build** (not a deprecated standalone variant)
-2. **Check build-time dependencies:**
+3. **Verify you have the unified build** (not a deprecated standalone variant)
+4. **Check build-time dependencies:**
    - CUDA: Install NVIDIA CUDA Toolkit 11.0+ before building
    - OpenCL: Install GPU drivers and OpenCL SDK/runtime
    - Metal: macOS SDK with Metal framework (automatic on macOS)
-3. **Check runtime requirements:**
+5. **Check runtime requirements:**
    - CUDA: NVIDIA drivers installed
    - OpenCL: GPU drivers with OpenCL support
    - Metal: macOS 10.13+ with Metal-capable GPU
@@ -193,7 +187,7 @@ Template locations:
 
 **First step: Check the log file!** Look for:
 - `[FadedBalancerUnified] render:` - Check which GPU backend is being used
-- `[FadedBalancerUnified] Using CPU backend` - If you see this, GPU acceleration is not active
+- `multiThreadProcessImages: CPU fallback active` - If you see this, the host used CPU for that render
 - Render timing information in the log entries
 
 **Then verify:**
