@@ -116,7 +116,7 @@ namespace OFX {
   {
     assert(_propHandle != 0);
     OfxStatus stat = gPropSuite->propSetPointer(_propHandle, property, idx, value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on setting pointer property %s[%d] to %p, host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on setting pointer property %s[%d] to %p, host returned status %s;",
       property, idx, value, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -129,7 +129,7 @@ namespace OFX {
   {
     assert(_propHandle != 0);
     OfxStatus stat = gPropSuite->propSetString(_propHandle, property, idx, value.c_str());
-    OFX::Log::error(stat != kOfxStatOK, "Failed on setting string property %s[%d] to %s, host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on setting string property %s[%d] to %s, host returned status %s;",
       property, idx, value.c_str(), mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -142,7 +142,7 @@ namespace OFX {
   {
     assert(_propHandle != 0);
     OfxStatus stat = gPropSuite->propSetDouble(_propHandle, property, idx, value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on setting double property %s[%d] to %lf, host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on setting double property %s[%d] to %lf, host returned status %s;",
       property, idx, value, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -155,7 +155,7 @@ namespace OFX {
   {
     assert(_propHandle != 0);
     OfxStatus stat = gPropSuite->propSetInt(_propHandle, property, idx, value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on setting int property %s[%d] to %d, host returned status %s (%d);",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on setting int property %s[%d] to %d, host returned status %s (%d);",
       property, idx, value, mapStatusToString(stat), stat);
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -168,7 +168,7 @@ namespace OFX {
   {
     assert(_propHandle != 0);
     OfxStatus stat = gPropSuite->propSetDoubleN(_propHandle, property, count, values);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on setting double property %s[0..%d], host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on setting double property %s[0..%d], host returned status %s;",
       property, count-1, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -182,7 +182,7 @@ namespace OFX {
     assert(_propHandle != 0);
     void *value = 0;
     OfxStatus stat = gPropSuite->propGetPointer(_propHandle, property, idx, &value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on getting pointer property %s[%d], host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on getting pointer property %s[%d], host returned status %s;",
       property, idx, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -198,7 +198,7 @@ namespace OFX {
     assert(_propHandle != 0);
     char *value = NULL;
     OfxStatus stat = gPropSuite->propGetString(_propHandle, property, idx, &value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on getting string property %s[%d], host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on getting string property %s[%d], host returned status %s;",
       property, idx, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -213,7 +213,7 @@ namespace OFX {
     assert(_propHandle != 0);
     double value = 0;
     OfxStatus stat = gPropSuite->propGetDouble(_propHandle, property, idx, &value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on getting double property %s[%d], host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on getting double property %s[%d], host returned status %s;",
       property, idx, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);
@@ -228,7 +228,7 @@ namespace OFX {
     assert(_propHandle != 0);
     int value = 0;
     OfxStatus stat = gPropSuite->propGetInt(_propHandle, property, idx, &value);
-    OFX::Log::error(stat != kOfxStatOK, "Failed on getting int property %s[%d], host returned status %s;",
+    OFX::Log::error(stat != kOfxStatOK && throwOnFailure, "Failed on getting int property %s[%d], host returned status %s;",
       property, idx, mapStatusToString(stat));
     if(throwOnFailure)
       throwPropertyException(stat, property);

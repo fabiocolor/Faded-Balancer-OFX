@@ -38,6 +38,7 @@ England
 
 #include "ofxsSupportPrivate.h"
 #include <algorithm> // for find
+#include <cstddef>
 #include <cstring> // for strlen
 #ifdef DEBUG_BUILD
 #include <iostream>
@@ -861,7 +862,12 @@ namespace OFX {
       _field = eFieldLower;
     }
     else if(str == kOfxImageFieldUpper) {
-      _field = eFieldLower;
+      _field = eFieldUpper;
+    }
+    else if (str.empty()) {
+      // Some hosts leave this optional image property empty for progressive
+      // material. Treat that as the default non-fielded state.
+      _field = eFieldNone;
     }
     else {
       OFX::Log::error(true, "Unknown field state '%s' reported on an image", str.c_str());
@@ -927,7 +933,11 @@ namespace OFX {
     if(x < _bounds.x1 || x >= _bounds.x2 || y < _bounds.y1 || y >= _bounds.y2 || _pixelBytes == 0)
       return 0;
 
-    char *pix = ((char *) _pixelData) + (size_t)(y - _bounds.y1) * _rowBytes;
+    // OFX permits bottom-up images with a negative row stride. Converting the
+    // row index to size_t first wraps that offset and can address invalid memory
+    // in hosts that use negative row bytes.
+    char *pix = ((char *) _pixelData) +
+                static_cast<ptrdiff_t>(y - _bounds.y1) * _rowBytes;
     pix += (x - _bounds.x1) * _pixelBytes;
     return (void *) pix;
   }
@@ -938,7 +948,8 @@ namespace OFX {
     if(x < _bounds.x1 || x >= _bounds.x2 || y < _bounds.y1 || y >= _bounds.y2 || _pixelBytes == 0)
       return 0;
 
-    const char *pix = ((const char *) _pixelData) + (size_t)(y - _bounds.y1) * _rowBytes;
+    const char *pix = ((const char *) _pixelData) +
+                      static_cast<ptrdiff_t>(y - _bounds.y1) * _rowBytes;
     pix += (x - _bounds.x1) * _pixelBytes;
     return (const void *) pix;
   }

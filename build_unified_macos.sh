@@ -3,8 +3,8 @@
 # Build and Install script for FadedBalancer PRO - Unified Multi-GPU Version (macOS/Linux)
 # Supports: Metal + OpenCL + CPU fallback (macOS) or CUDA + OpenCL + CPU (Linux)
 #
-# This script builds and installs a single unified plugin that automatically detects
-# and uses the best available GPU backend at runtime.
+# This script builds and installs one plug-in with the backends found at build
+# time. The OFX host selects the backend used for each render.
 #
 # Usage:
 #   ./build_unified_macos.sh [options]
@@ -58,8 +58,8 @@ echo "================================"
 echo "Build Type: $BUILD_TYPE"
 echo "Platform: macOS (Universal Binary: arm64 + x86_64)"
 echo "GPU Backends:"
-echo "  - Metal (Apple GPUs) - Primary"
-echo "  - OpenCL (AMD/Intel/NVIDIA) - Fallback"
+echo "  - Metal (Apple GPUs) when enabled by the host"
+echo "  - OpenCL when found at build time and enabled by the host"
 echo "  - CPU - Always available"
 echo ""
 
@@ -111,9 +111,9 @@ if [ $? -eq 0 ]; then
     # Install plugin
     echo ""
     echo "Installing plugin..."
-    
+
     BUNDLE_NAME="FadedBalancerPro.ofx.bundle"
-    
+
     # Detect platform and set install directory
     if [[ "$OSTYPE" == "darwin"* ]]; then
         # macOS
@@ -127,9 +127,9 @@ if [ $? -eq 0 ]; then
         echo "❌ ERROR: Unsupported platform: $OSTYPE"
         exit 1
     fi
-    
+
     INSTALL_PATH="$SYSTEM_PLUGIN_DIR/$BUNDLE_NAME"
-    
+
     # Display plugin info
     if [ -f "$OFX_FILE" ]; then
         FILE_SIZE=$(du -h "$OFX_FILE" | cut -f1)
@@ -144,7 +144,7 @@ if [ $? -eq 0 ]; then
         echo "  Size: $FILE_SIZE"
         echo ""
     fi
-    
+
     # Install plugin (use osascript on macOS for GUI password prompt; sudo on Linux)
     echo "Installing plugin..."
     if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -165,7 +165,7 @@ if [ $? -eq 0 ]; then
         echo "Setting permissions..."
         sudo chmod -R 755 "$INSTALL_PATH"
     fi
-    
+
     echo ""
     echo "✅ SUCCESS! Plugin built and installed."
     echo ""
@@ -178,7 +178,7 @@ if [ $? -eq 0 ]; then
     else
         ls -lh "$INSTALL_PATH/Contents/Linux-x86_64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
     fi
-    
+
     echo ""
     echo "Plugin ready to use in:"
     echo "  • DaVinci Resolve"

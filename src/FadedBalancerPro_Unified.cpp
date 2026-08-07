@@ -9,8 +9,14 @@
 #define NOMINMAX
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <functional>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -29,6 +35,21 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <direct.h>
+
+// Some OFX hosts ship an older app-local MSVC runtime. std::mutex crosses into
+// that runtime and can crash even before the first render. SRWLOCK is provided
+// by Windows itself and keeps the plug-in binary-compatible with those hosts.
+class PluginMutex {
+public:
+  PluginMutex() noexcept { InitializeSRWLock(&_lock); }
+  void lock() noexcept { AcquireSRWLockExclusive(&_lock); }
+  void unlock() noexcept { ReleaseSRWLockExclusive(&_lock); }
+
+private:
+  SRWLOCK _lock;
+};
+#else
+using PluginMutex = std::mutex;
 #endif
 
 #include "ofxsImageEffect.h"
@@ -42,6 +63,7 @@
 // GPU acceleration headers (conditional)
 #ifdef WITH_CUDA
 #include <cuda_runtime.h>
+#include "FadedBalancerCUDA.h"
 #endif
 
 #ifdef WITH_OPENCL
@@ -61,20 +83,50 @@
 #endif
 #endif
 
+#ifdef FADED_BALANCER_PLUGIN_NAME
+#define kPluginName FADED_BALANCER_PLUGIN_NAME
+#else
 #define kPluginName "Faded Balancer Pro"
+#endif
 #define kPluginGrouping "Fabio Color"
 #define kPluginDescription                                                     \
-  "Professional film restoration for chromogenic dye fading correction.\n"     \
-  "Automatically uses best available GPU: CUDA, Metal, or OpenCL. "            \
-  "Falls back to CPU if no GPU available."
+  "Professional film restoration with progressive RGB channel recovery.\n"    \
+  "Uses the GPU render backend supplied by the OFX host (CUDA, Metal, or "      \
+  "OpenCL), or a self-managed CUDA/OpenCL bridge when the host supplies CPU "  \
+  "image buffers."
+#ifdef FADED_BALANCER_PLUGIN_IDENTIFIER
+#define kPluginIdentifier FADED_BALANCER_PLUGIN_IDENTIFIER
+#else
 #define kPluginIdentifier "com.fabiocolor.FadedBalancer"
+#endif
 #define kPluginVersionMajor 1
-#define kPluginVersionMinor 6
+#define kPluginVersionMinor 7
 
 #define kSupportsTiles false
 #define kSupportsMultiResolution true
 #define kSupportsMultipleClipPARs false
-#define kSupportsMultipleClipDepths true
+// Source and output are both forced to float in getClipPreferences().  Claiming
+// support for clips with different depths is both unnecessary and causes strict
+// hosts such as Nuke to reject the plug-in during OFX description.
+#define kSupportsMultipleClipDepths false
+
+static void configureLogFile() {
+  if (const char *path = getenv("OFX_PLUGIN_LOGFILE")) {
+    OFX::Log::setFileName(path);
+    return;
+  }
+
+#ifdef _WIN32
+  const char *temp = getenv("TEMP");
+  const std::string directory = temp ? temp : ".";
+  OFX::Log::setFileName(directory + "\\FadedBalancerPro_Unified.log");
+#else
+  const char *temp = getenv("TMPDIR");
+  std::string directory = temp ? temp : "/tmp";
+  if (!directory.empty() && directory.back() != '/') directory += '/';
+  OFX::Log::setFileName(directory + "FadedBalancerPro_Unified.log");
+#endif
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // TEMPLATE MANAGER (shared with Metal/CPU versions)
@@ -410,26 +462,6 @@ public:
 // CUDA KERNEL DECLARATION (CONDITIONAL)
 ////////////////////////////////////////////////////////////////////////////////
 
-#ifdef WITH_CUDA
-extern "C" void
-RunCUDAKernel(void *p_Stream, int p_Width, int p_Height, float fadeCorrection,
-              float globalOffset, float globalShadows, float globalMidtones,
-              float globalHighlights, float redOffset, float redShadows,
-              float redMidtones, float redHighlights, float greenOffset,
-              float greenShadows, float greenMidtones, float greenHighlights,
-              float blueOffset, float blueShadows, float blueMidtones,
-              float blueHighlights, int preset, bool preserveLuminance,
-              float redOutGreenIn, float redOutBlueIn, float greenOutRedIn,
-              float greenOutBlueIn, float blueOutRedIn, float blueOutGreenIn,
-              int redDarkenWith, int redLightenWith, int greenDarkenWith,
-              int greenLightenWith, int blueDarkenWith, int blueLightenWith,
-              float mixingShadowsStrength, float mixingHighlightsStrength,
-              float donorLuminanceAdjust, int copyRedSource,
-              int copyGreenSource, int copyBlueSource, int channelRemovalMode,
-              int channelIsolation, bool outputToCineon, float gain,
-              const float *p_Input, float *p_Output);
-#endif
-
 ////////////////////////////////////////////////////////////////////////////////
 // OPENCL SUPPORT (CONDITIONAL)
 ////////////////////////////////////////////////////////////////////////////////
@@ -579,6 +611,11 @@ static std::string loadKernelSource(const std::string& filename) {
 
 // OpenCL kernel parameter structure matching the .cl file
 struct FadedBalancerParams {
+  cl_int rangeRecoveryMode;
+  cl_int rangeRecoveryReference;
+  cl_float rangeRecoveryDarkR, rangeRecoveryDarkG, rangeRecoveryDarkB;
+  cl_float rangeRecoveryBrightR, rangeRecoveryBrightG, rangeRecoveryBrightB;
+  cl_float rangeRecoveryStrength, rangeRecoveryMaxGain;
   cl_float fadeCorrection;
   cl_float globalOffset, globalShadows, globalMidtones, globalHighlights;
   cl_float redOffset, redShadows, redMidtones, redHighlights;
@@ -598,176 +635,92 @@ struct FadedBalancerParams {
   cl_float gain;
 };
 
-// OpenCL context manager (singleton)
-class OpenCLContext {
-public:
-  static OpenCLContext& getInstance() {
-    static OpenCLContext instance;
-    return instance;
-  }
-
-  bool initialize() {
-    if (_initialized) return true;
-
-    cl_int err;
-    cl_uint numPlatforms;
-
-    err = clGetPlatformIDs(0, nullptr, &numPlatforms);
-    if (err != CL_SUCCESS || numPlatforms == 0) {
-      OFX::Log::error(true, "[OpenCL] No OpenCL platforms found");
-      return false;
-    }
-
-    std::vector<cl_platform_id> platforms(numPlatforms);
-    err = clGetPlatformIDs(numPlatforms, platforms.data(), nullptr);
-    if (err != CL_SUCCESS) {
-      OFX::Log::error(true, "[OpenCL] Failed to get platform IDs: %s", getOpenCLErrorString(err));
-      return false;
-    }
-
-    // Try to find a GPU device on any platform
-    for (cl_uint i = 0; i < numPlatforms; i++) {
-      char platformName[128];
-      clGetPlatformInfo(platforms[i], CL_PLATFORM_NAME, sizeof(platformName), platformName, nullptr);
-
-      cl_uint numDevices;
-      err = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, 0, nullptr, &numDevices);
-      if (err == CL_SUCCESS && numDevices > 0) {
-        std::vector<cl_device_id> devices(numDevices);
-        err = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, numDevices, devices.data(), nullptr);
-        if (err == CL_SUCCESS) {
-          _device = devices[0];
-
-          char deviceName[128];
-          clGetDeviceInfo(_device, CL_DEVICE_NAME, sizeof(deviceName), deviceName, nullptr);
-          OFX::Log::print("[OpenCL] Selected platform: %s, device: %s", platformName, deviceName);
-
-          // Create context
-          _context = clCreateContext(nullptr, 1, &_device, nullptr, nullptr, &err);
-          if (err != CL_SUCCESS) {
-            OFX::Log::error(true, "[OpenCL] Failed to create context: %s", getOpenCLErrorString(err));
-            continue;
-          }
-
-          // Create command queue
-          _queue = clCreateCommandQueue(_context, _device, 0, &err);
-          if (err != CL_SUCCESS) {
-            OFX::Log::error(true, "[OpenCL] Failed to create command queue: %s", getOpenCLErrorString(err));
-            clReleaseContext(_context);
-            _context = nullptr;
-            continue;
-          }
-
-          // Load and compile kernel
-          std::string kernelSource = loadKernelSource("FadedBalancerOpenCL.cl");
-          if (kernelSource.empty()) {
-            OFX::Log::error(true, "[OpenCL] Failed to load kernel source");
-            clReleaseCommandQueue(_queue);
-            clReleaseContext(_context);
-            _queue = nullptr;
-            _context = nullptr;
-            continue;
-          }
-
-          const char* sourcePtr = kernelSource.c_str();
-          size_t sourceSize = kernelSource.length();
-          _program = clCreateProgramWithSource(_context, 1, &sourcePtr, &sourceSize, &err);
-          if (err != CL_SUCCESS) {
-            OFX::Log::error(true, "[OpenCL] Failed to create program: %s", getOpenCLErrorString(err));
-            clReleaseCommandQueue(_queue);
-            clReleaseContext(_context);
-            _queue = nullptr;
-            _context = nullptr;
-            continue;
-          }
-
-          err = clBuildProgram(_program, 1, &_device, nullptr, nullptr, nullptr);
-          if (err != CL_SUCCESS) {
-            OFX::Log::error(true, "[OpenCL] Failed to build program: %s", getOpenCLErrorString(err));
-
-            // Get build log
-            size_t logSize;
-            clGetProgramBuildInfo(_program, _device, CL_PROGRAM_BUILD_LOG, 0, nullptr, &logSize);
-            std::vector<char> buildLog(logSize);
-            clGetProgramBuildInfo(_program, _device, CL_PROGRAM_BUILD_LOG, logSize, buildLog.data(), nullptr);
-            OFX::Log::error(true, "[OpenCL] Build log:\n%s", buildLog.data());
-
-            clReleaseProgram(_program);
-            clReleaseCommandQueue(_queue);
-            clReleaseContext(_context);
-            _program = nullptr;
-            _queue = nullptr;
-            _context = nullptr;
-            continue;
-          }
-
-          _kernel = clCreateKernel(_program, "FadedBalancerKernel", &err);
-          if (err != CL_SUCCESS) {
-            OFX::Log::error(true, "[OpenCL] Failed to create kernel: %s", getOpenCLErrorString(err));
-            clReleaseProgram(_program);
-            clReleaseCommandQueue(_queue);
-            clReleaseContext(_context);
-            _kernel = nullptr;
-            _program = nullptr;
-            _queue = nullptr;
-            _context = nullptr;
-            continue;
-          }
-
-          OFX::Log::print("[OpenCL] Successfully initialized OpenCL");
-          _initialized = true;
-          return true;
-        }
-      }
-    }
-
-    OFX::Log::error(true, "[OpenCL] Failed to initialize OpenCL - no suitable GPU device found");
-    return false;
-  }
-
-  bool isInitialized() const { return _initialized; }
-  cl_context getContext() const { return _context; }
-  cl_command_queue getQueue() const { return _queue; }
-  cl_kernel getKernel() const { return _kernel; }
-
-  ~OpenCLContext() {
-    if (_kernel) clReleaseKernel(_kernel);
-    if (_program) clReleaseProgram(_program);
-    if (_queue) clReleaseCommandQueue(_queue);
-    if (_context) clReleaseContext(_context);
-  }
-
-private:
-  OpenCLContext() : _initialized(false), _context(nullptr), _queue(nullptr),
-                    _program(nullptr), _kernel(nullptr), _device(nullptr) {}
-
-  OpenCLContext(const OpenCLContext&) = delete;
-  OpenCLContext& operator=(const OpenCLContext&) = delete;
-
-  bool _initialized;
-  cl_context _context;
-  cl_command_queue _queue;
-  cl_program _program;
-  cl_kernel _kernel;
-  cl_device_id _device;
-};
-
 struct OpenCLKernelKey {
   cl_context context;
   cl_device_id device;
   bool operator<(const OpenCLKernelKey& other) const {
     if (context != other.context) {
-      return context < other.context;
+      return std::less<cl_context>{}(context, other.context);
     }
-    return device < other.device;
+    return std::less<cl_device_id>{}(device, other.device);
   }
 };
 
 struct OpenCLKernelCacheEntry {
   cl_program program;
-  cl_kernel kernel;
   cl_device_id device;
 };
+
+static PluginMutex s_OpenCLKernelMutex;
+static std::map<OpenCLKernelKey, OpenCLKernelCacheEntry> s_OpenCLKernelCache;
+static PluginMutex s_SelfManagedOpenCLMutex;
+static cl_context s_SelfManagedOpenCLContext = nullptr;
+static cl_device_id s_SelfManagedOpenCLDevice = nullptr;
+
+static void purgeOpenCLProgramCache() {
+  std::lock_guard<PluginMutex> lock(s_OpenCLKernelMutex);
+  for (const auto& entry : s_OpenCLKernelCache) {
+    clReleaseProgram(entry.second.program);
+  }
+  s_OpenCLKernelCache.clear();
+}
+
+static bool getSelfManagedOpenCLContext(cl_context &context,
+                                        cl_device_id &device) {
+  std::lock_guard<PluginMutex> lock(s_SelfManagedOpenCLMutex);
+  if (s_SelfManagedOpenCLContext && s_SelfManagedOpenCLDevice) {
+    context = s_SelfManagedOpenCLContext;
+    device = s_SelfManagedOpenCLDevice;
+    return true;
+  }
+
+  cl_uint platformCount = 0;
+  cl_int err = clGetPlatformIDs(0, nullptr, &platformCount);
+  if (err != CL_SUCCESS || platformCount == 0)
+    return false;
+  std::vector<cl_platform_id> platforms(platformCount);
+  err = clGetPlatformIDs(platformCount, platforms.data(), nullptr);
+  if (err != CL_SUCCESS)
+    return false;
+
+  for (cl_platform_id platform : platforms) {
+    cl_uint deviceCount = 0;
+    if (clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 0, nullptr,
+                       &deviceCount) != CL_SUCCESS ||
+        deviceCount == 0)
+      continue;
+    std::vector<cl_device_id> devices(deviceCount);
+    if (clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, deviceCount,
+                       devices.data(), nullptr) != CL_SUCCESS)
+      continue;
+    cl_device_id candidate = devices.front();
+    cl_context candidateContext =
+        clCreateContext(nullptr, 1, &candidate, nullptr, nullptr, &err);
+    if (err != CL_SUCCESS || !candidateContext)
+      continue;
+    s_SelfManagedOpenCLContext = candidateContext;
+    s_SelfManagedOpenCLDevice = candidate;
+    context = candidateContext;
+    device = candidate;
+
+    size_t nameSize = 0;
+    clGetDeviceInfo(candidate, CL_DEVICE_NAME, 0, nullptr, &nameSize);
+    std::vector<char> name(nameSize + 1, '\0');
+    if (nameSize)
+      clGetDeviceInfo(candidate, CL_DEVICE_NAME, nameSize, name.data(), nullptr);
+    OFX::Log::print("[GPUBridge][OpenCL] Selected device: %s", name.data());
+    return true;
+  }
+  return false;
+}
+
+static void releaseSelfManagedOpenCLContext() {
+  std::lock_guard<PluginMutex> lock(s_SelfManagedOpenCLMutex);
+  if (s_SelfManagedOpenCLContext)
+    clReleaseContext(s_SelfManagedOpenCLContext);
+  s_SelfManagedOpenCLContext = nullptr;
+  s_SelfManagedOpenCLDevice = nullptr;
+}
 
 static cl_kernel getKernelForQueue(cl_command_queue queue) {
   if (!queue) {
@@ -790,16 +743,18 @@ static cl_kernel getKernelForQueue(cl_command_queue queue) {
     return nullptr;
   }
 
-  static std::mutex s_OpenCLKernelMutex;
-  static std::map<OpenCLKernelKey, OpenCLKernelCacheEntry> s_OpenCLKernelCache;
-
   OpenCLKernelKey key{context, device};
-  {
-    std::lock_guard<std::mutex> lock(s_OpenCLKernelMutex);
-    auto it = s_OpenCLKernelCache.find(key);
-    if (it != s_OpenCLKernelCache.end()) {
-      return it->second.kernel;
+  std::lock_guard<PluginMutex> lock(s_OpenCLKernelMutex);
+  auto cached = s_OpenCLKernelCache.find(key);
+  if (cached != s_OpenCLKernelCache.end()) {
+    cl_kernel kernel = clCreateKernel(cached->second.program,
+                                      "FadedBalancerKernel", &err);
+    if (err != CL_SUCCESS) {
+      OFX::Log::error(true, "[OpenCL] getKernelForQueue: Failed to create per-render kernel: %s",
+                      getOpenCLErrorString(err));
+      return nullptr;
     }
+    return kernel;
   }
 
   std::string kernelSource = loadKernelSource("FadedBalancerOpenCL.cl");
@@ -842,10 +797,9 @@ static cl_kernel getKernelForQueue(cl_command_queue queue) {
     return nullptr;
   }
 
-  {
-    std::lock_guard<std::mutex> lock(s_OpenCLKernelMutex);
-    s_OpenCLKernelCache[key] = {program, kernel, device};
-  }
+  // Cache immutable programs, not mutable cl_kernel objects.  Hosts may render
+  // several frames concurrently and clSetKernelArg mutates kernel state.
+  s_OpenCLKernelCache[key] = {program, device};
 
   return kernel;
 }
@@ -867,8 +821,13 @@ std::mutex s_PipelineQueueMutex;
 typedef std::unordered_map<id<MTLCommandQueue>, id<MTLComputePipelineState>> PipelineQueueMap;
 PipelineQueueMap s_PipelineQueueMap;
 
-void RunMetalKernel(
+bool RunMetalKernel(
     void *p_CmdQ, int p_Width, int p_Height, float fadeCorrection,
+    int rangeRecoveryMode, int rangeRecoveryReference,
+    float rangeRecoveryDarkR, float rangeRecoveryDarkG,
+    float rangeRecoveryDarkB, float rangeRecoveryBrightR,
+    float rangeRecoveryBrightG, float rangeRecoveryBrightB,
+    float rangeRecoveryStrength, float rangeRecoveryMaxGain,
     float globalOffset, float globalShadows, float globalMidtones,
     float globalHighlights, float redOffset, float redShadows,
     float redMidtones, float redHighlights, float greenOffset,
@@ -915,7 +874,7 @@ void RunMetalKernel(
       OFX::Log::error(true, "[Metal] Failed to load metal library: %s",
                       err.localizedDescription.UTF8String);
       [options release];
-      return;
+      return false;
     }
     [options release];
 
@@ -923,7 +882,7 @@ void RunMetalKernel(
               newFunctionWithName:[NSString stringWithUTF8String:kernelName]])) {
       OFX::Log::error(true, "[Metal] Failed to retrieve kernel function");
       [metalLibrary release];
-      return;
+      return false;
     }
 
     if (!(pipelineState = [device newComputePipelineStateWithFunction:kernelFunction
@@ -932,7 +891,7 @@ void RunMetalKernel(
                       err.localizedDescription.UTF8String);
       [metalLibrary release];
       [kernelFunction release];
-      return;
+      return false;
     }
 
     s_PipelineQueueMap[queue] = pipelineState;
@@ -941,16 +900,22 @@ void RunMetalKernel(
   } else {
     pipelineState = it->second;
   }
+  lock.unlock();
 
   // Prepare parameters struct
   struct FadedBalancerParams {
+    int rangeRecoveryMode;
+    int rangeRecoveryReference;
+    float rangeRecoveryDarkR, rangeRecoveryDarkG, rangeRecoveryDarkB;
+    float rangeRecoveryBrightR, rangeRecoveryBrightG, rangeRecoveryBrightB;
+    float rangeRecoveryStrength, rangeRecoveryMaxGain;
     float fadeCorrection;
     float globalOffset, globalShadows, globalMidtones, globalHighlights;
     float redOffset, redShadows, redMidtones, redHighlights;
     float greenOffset, greenShadows, greenMidtones, greenHighlights;
     float blueOffset, blueShadows, blueMidtones, blueHighlights;
     int preset;
-    bool preserveLuminance;
+    int preserveLuminance;
     float redOutGreenIn, redOutBlueIn, greenOutRedIn;
     float greenOutBlueIn, blueOutRedIn, blueOutGreenIn;
     int redDarkenWith, redLightenWith, greenDarkenWith, greenLightenWith;
@@ -959,10 +924,20 @@ void RunMetalKernel(
     int channelRemovalMode;
     int channelIsolation;
     float mixingShadowsStrength, mixingHighlightsStrength, donorLuminanceAdjust;
-    bool outputToCineon;
+    int outputToCineon;
     float gain;
   } params;
 
+  params.rangeRecoveryMode = rangeRecoveryMode;
+  params.rangeRecoveryReference = rangeRecoveryReference;
+  params.rangeRecoveryDarkR = rangeRecoveryDarkR;
+  params.rangeRecoveryDarkG = rangeRecoveryDarkG;
+  params.rangeRecoveryDarkB = rangeRecoveryDarkB;
+  params.rangeRecoveryBrightR = rangeRecoveryBrightR;
+  params.rangeRecoveryBrightG = rangeRecoveryBrightG;
+  params.rangeRecoveryBrightB = rangeRecoveryBrightB;
+  params.rangeRecoveryStrength = rangeRecoveryStrength;
+  params.rangeRecoveryMaxGain = rangeRecoveryMaxGain;
   params.fadeCorrection = fadeCorrection;
   params.globalOffset = globalOffset;
   params.globalShadows = globalShadows;
@@ -1009,9 +984,17 @@ void RunMetalKernel(
   id<MTLBuffer> dstDeviceBuf = reinterpret_cast<id<MTLBuffer>>(p_Output);
 
   id<MTLCommandBuffer> commandBuffer = [queue commandBuffer];
+  if (!commandBuffer) {
+    OFX::Log::error(true, "[Metal] Failed to create command buffer");
+    return false;
+  }
   commandBuffer.label = @"FadedBalancerKernel";
 
   id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+  if (!commandEncoder) {
+    OFX::Log::error(true, "[Metal] Failed to create compute command encoder");
+    return false;
+  }
   [commandEncoder setComputePipelineState:pipelineState];
 
   int exeWidth = [pipelineState threadExecutionWidth];
@@ -1028,6 +1011,12 @@ void RunMetalKernel(
 
   [commandBuffer commit];
   [commandBuffer waitUntilCompleted];
+  if (commandBuffer.status == MTLCommandBufferStatusError) {
+    OFX::Log::error(true, "[Metal] Command buffer failed: %s",
+                    commandBuffer.error.localizedDescription.UTF8String);
+    return false;
+  }
+  return true;
 }
 
 #endif // __APPLE__
@@ -1037,80 +1026,188 @@ void RunMetalKernel(
 // IMAGE PROCESSOR
 ////////////////////////////////////////////////////////////////////////////////
 
-////////////////////////////////////////////////////////////////////////////////
-// GPU BACKEND DETECTION
-////////////////////////////////////////////////////////////////////////////////
+enum class HostMemoryGPUResult { Unavailable, Succeeded, Failed };
 
-enum GPUBackend {
-  GPU_BACKEND_CUDA = 0,    // NVIDIA GPUs (Windows, Linux)
-  GPU_BACKEND_METAL = 1,   // Apple GPUs (macOS, iOS)
-  GPU_BACKEND_OPENCL = 2,  // AMD, Intel, older NVIDIA (cross-platform)
-  GPU_BACKEND_CPU = 3      // Fallback (all platforms)
-};
-
-static GPUBackend detectBestBackend() {
-  // Priority order: CUDA → Metal → OpenCL → CPU
-  // This ensures optimal performance on each platform
-
-#ifdef WITH_CUDA
-  int deviceCount = 0;
-  cudaError_t err = cudaGetDeviceCount(&deviceCount);
-  if (err == cudaSuccess && deviceCount > 0) {
-    OFX::Log::print("[FadedBalancer Unified] Using CUDA backend (detected %d NVIDIA device(s))", deviceCount);
-    return GPU_BACKEND_CUDA;
+static std::string requestedHostMemoryGPUBackend() {
+  const char *value = std::getenv("FADED_BALANCER_GPU_BRIDGE");
+  std::string backend = value ? value : "AUTO";
+  std::transform(backend.begin(), backend.end(), backend.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  if (backend != "AUTO" && backend != "CUDA" && backend != "OPENCL" &&
+      backend != "OFF") {
+    OFX::Log::error(true,
+                    "[FadedBalancerUnifiedProcessor] Unknown FADED_BALANCER_GPU_BRIDGE=%s; using AUTO",
+                    backend.c_str());
+    backend = "AUTO";
   }
-#endif
-
-#ifdef WITH_METAL
-#ifdef __APPLE__
-  // Metal is available on all modern macOS systems (10.11+)
-  // Check if Metal device is available
-  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-  if (device != nil) {
-    OFX::Log::print("[FadedBalancer Unified] Using Metal backend (Apple GPU: %s)",
-                    device.name.UTF8String);
-    // Note: MTLCreateSystemDefaultDevice() returns an autoreleased object
-    // No manual release needed
-    return GPU_BACKEND_METAL;
-  }
-#endif
-#endif
-
-#ifdef WITH_OPENCL
-  cl_uint platformCount = 0;
-  if (clGetPlatformIDs(0, nullptr, &platformCount) == CL_SUCCESS && platformCount > 0) {
-    OFX::Log::print("[FadedBalancer Unified] Using OpenCL backend (detected %d platform(s))", platformCount);
-    return GPU_BACKEND_OPENCL;
-  }
-#endif
-
-  OFX::Log::print("[FadedBalancer Unified] Using CPU backend (no GPU detected or available)");
-  return GPU_BACKEND_CPU;
+  return backend;
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// IMAGE PROCESSOR
-////////////////////////////////////////////////////////////////////////////////
+static bool validateHostMemoryWindow(OFX::Image *src, OFX::Image *dst,
+                                     const OfxRectI &window) {
+  if (!src || !dst || window.x1 >= window.x2 || window.y1 >= window.y2)
+    return false;
+  const OFX::BitDepthEnum srcDepth = src->getPixelDepth();
+  const OFX::BitDepthEnum dstDepth = dst->getPixelDepth();
+  const OFX::PixelComponentEnum srcComponents = src->getPixelComponents();
+  const OFX::PixelComponentEnum dstComponents = dst->getPixelComponents();
+  if (srcDepth != dstDepth ||
+      (srcDepth != OFX::eBitDepthUByte &&
+       srcDepth != OFX::eBitDepthUShort &&
+       srcDepth != OFX::eBitDepthFloat) ||
+      srcComponents != dstComponents ||
+      (srcComponents != OFX::ePixelComponentRGB &&
+       srcComponents != OFX::ePixelComponentRGBA))
+    return false;
+  return true;
+}
+
+static bool readHostPixelAsFloat(const void *source, OFX::BitDepthEnum depth,
+                                 OFX::PixelComponentEnum components,
+                                 float (&rgba)[4]) {
+  if (!source)
+    return false;
+  const int componentCount = components == OFX::ePixelComponentRGBA ? 4 :
+                             components == OFX::ePixelComponentRGB ? 3 : 0;
+  if (componentCount == 0)
+    return false;
+  rgba[0] = rgba[1] = rgba[2] = 0.0f;
+  rgba[3] = 1.0f;
+  switch (depth) {
+  case OFX::eBitDepthUByte: {
+    const unsigned char *pixel = static_cast<const unsigned char *>(source);
+    for (int channel = 0; channel < componentCount; ++channel)
+      rgba[channel] = static_cast<float>(pixel[channel]) / 255.0f;
+    return true;
+  }
+  case OFX::eBitDepthUShort: {
+    const unsigned short *pixel = static_cast<const unsigned short *>(source);
+    for (int channel = 0; channel < componentCount; ++channel)
+      rgba[channel] = static_cast<float>(pixel[channel]) / 65535.0f;
+    return true;
+  }
+  case OFX::eBitDepthFloat: {
+    const float *pixel = static_cast<const float *>(source);
+    std::copy(pixel, pixel + componentCount, rgba);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+static bool writeHostPixelFromFloat(void *destination, OFX::BitDepthEnum depth,
+                                    OFX::PixelComponentEnum components,
+                                    const float (&rgba)[4]) {
+  if (!destination)
+    return false;
+  const int componentCount = components == OFX::ePixelComponentRGBA ? 4 :
+                             components == OFX::ePixelComponentRGB ? 3 : 0;
+  if (componentCount == 0)
+    return false;
+  switch (depth) {
+  case OFX::eBitDepthUByte: {
+    unsigned char *pixel = static_cast<unsigned char *>(destination);
+    for (int channel = 0; channel < componentCount; ++channel) {
+      const float value = std::max(0.0f, std::min(1.0f, rgba[channel]));
+      pixel[channel] = static_cast<unsigned char>(value * 255.0f + 0.5f);
+    }
+    return true;
+  }
+  case OFX::eBitDepthUShort: {
+    unsigned short *pixel = static_cast<unsigned short *>(destination);
+    for (int channel = 0; channel < componentCount; ++channel) {
+      const float value = std::max(0.0f, std::min(1.0f, rgba[channel]));
+      pixel[channel] = static_cast<unsigned short>(value * 65535.0f + 0.5f);
+    }
+    return true;
+  }
+  case OFX::eBitDepthFloat: {
+    float *pixel = static_cast<float *>(destination);
+    std::copy(rgba, rgba + componentCount, pixel);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+static bool packHostImageWindow(OFX::Image *src, const OfxRectI &window,
+                                std::vector<float> &pixels) {
+  const int width = window.x2 - window.x1;
+  const int height = window.y2 - window.y1;
+  if (width <= 0 || height <= 0 ||
+      static_cast<size_t>(width) >
+          std::numeric_limits<size_t>::max() /
+              (static_cast<size_t>(height) * 4u))
+    return false;
+  pixels.assign(static_cast<size_t>(width) * height * 4u, 0.0f);
+  for (int row = 0; row < height; ++row) {
+    for (int column = 0; column < width; ++column) {
+      const void *source =
+          src->getPixelAddress(window.x1 + column, window.y1 + row);
+      float rgba[4];
+      if (!readHostPixelAsFloat(source, src->getPixelDepth(),
+                                src->getPixelComponents(), rgba))
+        return false;
+      std::copy(rgba, rgba + 4,
+                pixels.data() +
+                    (static_cast<size_t>(row) * width + column) * 4u);
+    }
+  }
+  return true;
+}
+
+static bool unpackHostImageWindow(OFX::Image *dst, const OfxRectI &window,
+                                  const std::vector<float> &pixels) {
+  const int width = window.x2 - window.x1;
+  const int height = window.y2 - window.y1;
+  const size_t expected = static_cast<size_t>(width) * height * 4u;
+  if (width <= 0 || height <= 0 || pixels.size() != expected)
+    return false;
+  for (int row = 0; row < height; ++row) {
+    for (int column = 0; column < width; ++column) {
+      void *destination =
+          dst->getPixelAddress(window.x1 + column, window.y1 + row);
+      const float *packed =
+          pixels.data() +
+          (static_cast<size_t>(row) * width + column) * 4u;
+      float rgba[4] = {packed[0], packed[1], packed[2], packed[3]};
+      if (!writeHostPixelFromFloat(destination, dst->getPixelDepth(),
+                                   dst->getPixelComponents(), rgba))
+        return false;
+    }
+  }
+  return true;
+}
 
 class FadedBalancerUnifiedProcessor : public OFX::ImageProcessor {
 public:
   explicit FadedBalancerUnifiedProcessor(OFX::ImageEffect &p_Instance);
 
+  void process() override;
+
 #ifdef WITH_CUDA
   void processImagesCUDA();
+  HostMemoryGPUResult processHostMemoryCUDA();
 #endif
 #ifdef WITH_METAL
   void processImagesMetal() override;
 #endif
 #ifdef WITH_OPENCL
   void processImagesOpenCL() override;
-  void processWithOpenCL();
+  HostMemoryGPUResult processHostMemoryOpenCL();
 #endif
   virtual void multiThreadProcessImages(OfxRectI p_ProcWindow) override;
 
   void setSrcImg(OFX::Image *p_SrcImg);
   void
-  setFilmParams(float fadeCorrection, float globalOffset, float globalShadows,
+  setFilmParams(float fadeCorrection, int rangeRecoveryMode,
+                int rangeRecoveryReference, float rangeRecoveryDarkR,
+                float rangeRecoveryDarkG, float rangeRecoveryDarkB,
+                float rangeRecoveryBrightR, float rangeRecoveryBrightG,
+                float rangeRecoveryBrightB, float rangeRecoveryStrength,
+                float rangeRecoveryMaxGain, float globalOffset, float globalShadows,
                 float globalMidtones, float globalHighlights, float redOffset,
                 float redShadows, float redMidtones, float redHighlights,
                 float greenOffset, float greenShadows, float greenMidtones,
@@ -1132,7 +1229,19 @@ public:
 private:
   OFX::Image *_srcImg;
 
+#ifdef WITH_CUDA
+  cudaError_t invokeCUDAKernel(void *stream, int width, int height,
+                               const float *input, float *output);
+#endif
+#ifdef WITH_OPENCL
+  FadedBalancerParams makeOpenCLParams() const;
+#endif
+
   // Complete parameter set
+  int _rangeRecoveryMode, _rangeRecoveryReference;
+  float _rangeRecoveryDarkR, _rangeRecoveryDarkG, _rangeRecoveryDarkB;
+  float _rangeRecoveryBrightR, _rangeRecoveryBrightG, _rangeRecoveryBrightB;
+  float _rangeRecoveryStrength, _rangeRecoveryMaxGain;
   float _fadeCorrection;
   float _globalOffset, _globalShadows, _globalMidtones, _globalHighlights;
   float _redOffset, _redShadows, _redMidtones, _redHighlights;
@@ -1153,18 +1262,28 @@ private:
   float _gain;
 
   // CPU fallback functions
-  float safe_pow(float x, float y);
+  float safeSignedPow(float x, float y);
+  float recoveryChannelValue(float r, float g, float b, int channel) const;
+  float recoveryReferenceValue(float r, float g, float b, int channel) const;
+  int recoveryTargetChannel(bool brightReady) const;
+  void applyRangeRecovery(float &r, float &g, float &b) const;
+  float mixingTonalMask(float r, float g, float b) const;
   void applyLGGO(float &r, float &g, float &b, float offsetR, float offsetG,
                  float offsetB, float shadowsR, float shadowsG, float shadowsB,
                  float midtonesR, float midtonesG, float midtonesB,
                  float highlightsR, float highlightsG, float highlightsB);
   void applyFadeCorrection(float &r, float &g, float &b, float fadeCorrection);
-  float linearToCineon(float linear);
+  float diagnosticLogPreview(float value);
 };
 
 FadedBalancerUnifiedProcessor::FadedBalancerUnifiedProcessor(
     OFX::ImageEffect &p_Instance)
     : OFX::ImageProcessor(p_Instance), _srcImg(nullptr),
+      _rangeRecoveryMode(0), _rangeRecoveryReference(0),
+      _rangeRecoveryDarkR(0.0f), _rangeRecoveryDarkG(0.0f),
+      _rangeRecoveryDarkB(0.0f), _rangeRecoveryBrightR(1.0f),
+      _rangeRecoveryBrightG(1.0f), _rangeRecoveryBrightB(1.0f),
+      _rangeRecoveryStrength(1.0f), _rangeRecoveryMaxGain(4.0f),
       _fadeCorrection(0.0f), _globalOffset(0.0f), _globalShadows(0.0f),
       _globalMidtones(1.0f), _globalHighlights(1.0f), _redOffset(0.0f),
       _redShadows(0.0f), _redMidtones(1.0f), _redHighlights(1.0f),
@@ -1181,17 +1300,107 @@ FadedBalancerUnifiedProcessor::FadedBalancerUnifiedProcessor(
       _channelRemovalMode(0), _channelIsolation(0), _outputToCineon(false),
       _gain(1.0f) {}
 
+void FadedBalancerUnifiedProcessor::process() {
+  // Preserve zero-copy dispatch whenever the host supplies a real GPU buffer
+  // and queue/stream. Hosts such as Nuke and Phoenix omit those OFX extensions;
+  // for their ordinary CPU images, use a self-managed upload/render/download
+  // bridge before considering the slow CPU implementation.
+  const bool floatGPUImages =
+      _srcImg && _dstImg &&
+      _srcImg->getPixelDepth() == OFX::eBitDepthFloat &&
+      _dstImg->getPixelDepth() == OFX::eBitDepthFloat &&
+      _srcImg->getPixelComponents() == OFX::ePixelComponentRGBA &&
+      _dstImg->getPixelComponents() == OFX::ePixelComponentRGBA;
+  if ((_isEnabledCudaRender || _isEnabledOpenCLRender ||
+       _isEnabledMetalRender) && floatGPUImages) {
+    OFX::ImageProcessor::process();
+    return;
+  }
+  if ((_isEnabledCudaRender || _isEnabledOpenCLRender ||
+       _isEnabledMetalRender) && !floatGPUImages) {
+    OFX::Log::print("[FadedBalancerUnifiedProcessor] Integer host images cannot use float zero-copy kernels; using the host-memory GPU bridge");
+  }
+
+  const std::string requested = requestedHostMemoryGPUBackend();
+  if (requested == "OFF") {
+    OFX::Log::print("[FadedBalancerUnifiedProcessor] Host-memory GPU bridge disabled by environment");
+    OFX::ImageProcessor::process();
+    return;
+  }
+
+  OFX::Log::print("[FadedBalancerUnifiedProcessor] Host supplied CPU images; GPU bridge request=%s",
+                  requested.c_str());
+
+#ifdef WITH_CUDA
+  if (requested == "AUTO" || requested == "CUDA") {
+    const HostMemoryGPUResult result = processHostMemoryCUDA();
+    if (result == HostMemoryGPUResult::Succeeded)
+      return;
+    if (requested == "CUDA") {
+      OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] Forced CUDA bridge did not complete");
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+  }
+#else
+  if (requested == "CUDA") {
+    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] Forced CUDA bridge is not compiled");
+    OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+  }
+#endif
+
+#ifdef WITH_OPENCL
+  if (requested == "AUTO" || requested == "OPENCL") {
+    const HostMemoryGPUResult result = processHostMemoryOpenCL();
+    if (result == HostMemoryGPUResult::Succeeded)
+      return;
+    if (requested == "OPENCL") {
+      OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] Forced OpenCL bridge did not complete");
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+  }
+#else
+  if (requested == "OPENCL") {
+    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] Forced OpenCL bridge is not compiled");
+    OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+  }
+#endif
+
+  OFX::Log::error(true,
+                  "[FadedBalancerUnifiedProcessor] No host-memory GPU bridge was available; using CPU fallback");
+  OFX::ImageProcessor::process();
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // CUDA GPU PROCESSING
 ////////////////////////////////////////////////////////////////////////////////
 
 #ifdef WITH_CUDA
+cudaError_t FadedBalancerUnifiedProcessor::invokeCUDAKernel(
+    void *stream, int width, int height, const float *input, float *output) {
+  return RunCUDAKernel(
+      stream, width, height, _fadeCorrection, _rangeRecoveryMode,
+      _rangeRecoveryReference, _rangeRecoveryDarkR, _rangeRecoveryDarkG,
+      _rangeRecoveryDarkB, _rangeRecoveryBrightR, _rangeRecoveryBrightG,
+      _rangeRecoveryBrightB, _rangeRecoveryStrength, _rangeRecoveryMaxGain,
+      _globalOffset, _globalShadows, _globalMidtones, _globalHighlights,
+      _redOffset, _redShadows, _redMidtones, _redHighlights, _greenOffset,
+      _greenShadows, _greenMidtones, _greenHighlights, _blueOffset,
+      _blueShadows, _blueMidtones, _blueHighlights, _preset,
+      _preserveLuminance, _redOutGreenIn, _redOutBlueIn, _greenOutRedIn,
+      _greenOutBlueIn, _blueOutRedIn, _blueOutGreenIn, _redDarkenWith,
+      _redLightenWith, _greenDarkenWith, _greenLightenWith, _blueDarkenWith,
+      _blueLightenWith, _mixingShadowsStrength, _mixingHighlightsStrength,
+      _donorLuminanceAdjust, _copyRedSource, _copyGreenSource,
+      _copyBlueSource, _channelRemovalMode, _channelIsolation,
+      _outputToCineon, 1.0f, input, output);
+}
+
 void FadedBalancerUnifiedProcessor::processImagesCUDA() {
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: Starting CUDA processing");
 
   if (!_srcImg || !_dstImg) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesCUDA: NULL image pointers - srcImg=%p, dstImg=%p", _srcImg, _dstImg);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   const OfxRectI &bounds = _srcImg->getBounds();
@@ -1207,7 +1416,7 @@ void FadedBalancerUnifiedProcessor::processImagesCUDA() {
 
   if (!input || !output) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesCUDA: NULL pixel data pointers - input=%p, output=%p", input, output);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: Calling CUDA kernel with stream=%p, input=%p, output=%p",
@@ -1222,19 +1431,14 @@ void FadedBalancerUnifiedProcessor::processImagesCUDA() {
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: Blue - offset=%.3f, shadows=%.3f, midtones=%.3f, highlights=%.3f",
                   _blueOffset, _blueShadows, _blueMidtones, _blueHighlights);
 
-  RunCUDAKernel(
-      _pCudaStream, width, height, _fadeCorrection, _globalOffset,
-      _globalShadows, _globalMidtones, _globalHighlights, _redOffset,
-      _redShadows, _redMidtones, _redHighlights, _greenOffset, _greenShadows,
-      _greenMidtones, _greenHighlights, _blueOffset, _blueShadows,
-      _blueMidtones, _blueHighlights, _preset, _preserveLuminance,
-      _redOutGreenIn, _redOutBlueIn, _greenOutRedIn, _greenOutBlueIn,
-      _blueOutRedIn, _blueOutGreenIn, _redDarkenWith, _redLightenWith,
-      _greenDarkenWith, _greenLightenWith, _blueDarkenWith, _blueLightenWith,
-      _mixingShadowsStrength, _mixingHighlightsStrength, _donorLuminanceAdjust,
-      _copyRedSource, _copyGreenSource, _copyBlueSource, _channelRemovalMode,
-      _channelIsolation, _outputToCineon, 1.0f, // gain
-      input, output);
+  const cudaError_t launchStatus =
+      invokeCUDAKernel(_pCudaStream, width, height, input, output);
+
+  if (launchStatus != cudaSuccess) {
+    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesCUDA: Kernel launch failed: %s",
+                    cudaGetErrorString(launchStatus));
+    OFX::throwSuiteStatusException(kOfxStatFailed);
+  }
 
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: CUDA kernel completed");
 
@@ -1244,10 +1448,95 @@ void FadedBalancerUnifiedProcessor::processImagesCUDA() {
     if (err != cudaSuccess) {
       OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesCUDA: cudaStreamSynchronize failed: %s",
                       cudaGetErrorString(err));
+      OFX::throwSuiteStatusException(kOfxStatFailed);
     } else {
       OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: CUDA stream synchronized");
     }
   }
+}
+
+HostMemoryGPUResult FadedBalancerUnifiedProcessor::processHostMemoryCUDA() {
+  if (!validateHostMemoryWindow(_srcImg, _dstImg, _renderWindow)) {
+    OFX::Log::error(true,
+                    "[GPUBridge][CUDA] Requires non-empty matching byte, short, or float RGB/RGBA CPU images");
+    return HostMemoryGPUResult::Failed;
+  }
+
+  int deviceCount = 0;
+  cudaError_t status = cudaGetDeviceCount(&deviceCount);
+  if (status != cudaSuccess || deviceCount == 0) {
+    OFX::Log::print("[GPUBridge][CUDA] CUDA unavailable: %s",
+                    status == cudaSuccess ? "no devices" : cudaGetErrorString(status));
+    cudaGetLastError();
+    return HostMemoryGPUResult::Unavailable;
+  }
+
+  const int width = _renderWindow.x2 - _renderWindow.x1;
+  const int height = _renderWindow.y2 - _renderWindow.y1;
+  std::vector<float> hostInput;
+  std::vector<float> hostOutput;
+  if (!packHostImageWindow(_srcImg, _renderWindow, hostInput)) {
+    OFX::Log::error(true, "[GPUBridge][CUDA] Failed to pack the host source window");
+    return HostMemoryGPUResult::Failed;
+  }
+  hostOutput.resize(hostInput.size());
+  const size_t bytes = hostInput.size() * sizeof(float);
+
+  cudaStream_t stream = nullptr;
+  float *deviceInput = nullptr;
+  float *deviceOutput = nullptr;
+  auto cleanup = [&]() {
+    if (deviceOutput)
+      cudaFree(deviceOutput);
+    if (deviceInput)
+      cudaFree(deviceInput);
+    if (stream)
+      cudaStreamDestroy(stream);
+  };
+  auto fail = [&](const char *stage, cudaError_t error) {
+    OFX::Log::error(true, "[GPUBridge][CUDA] %s failed: %s", stage,
+                    cudaGetErrorString(error));
+    cleanup();
+    return HostMemoryGPUResult::Failed;
+  };
+
+  const auto started = std::chrono::steady_clock::now();
+  status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+  if (status != cudaSuccess)
+    return fail("cudaStreamCreateWithFlags", status);
+  status = cudaMalloc(reinterpret_cast<void **>(&deviceInput), bytes);
+  if (status != cudaSuccess)
+    return fail("cudaMalloc(input)", status);
+  status = cudaMalloc(reinterpret_cast<void **>(&deviceOutput), bytes);
+  if (status != cudaSuccess)
+    return fail("cudaMalloc(output)", status);
+  status = cudaMemcpyAsync(deviceInput, hostInput.data(), bytes,
+                           cudaMemcpyHostToDevice, stream);
+  if (status != cudaSuccess)
+    return fail("host-to-device copy", status);
+  status = invokeCUDAKernel(stream, width, height, deviceInput, deviceOutput);
+  if (status != cudaSuccess)
+    return fail("kernel launch", status);
+  status = cudaMemcpyAsync(hostOutput.data(), deviceOutput, bytes,
+                           cudaMemcpyDeviceToHost, stream);
+  if (status != cudaSuccess)
+    return fail("device-to-host copy", status);
+  status = cudaStreamSynchronize(stream);
+  if (status != cudaSuccess)
+    return fail("stream synchronization", status);
+
+  cleanup();
+  if (!unpackHostImageWindow(_dstImg, _renderWindow, hostOutput)) {
+    OFX::Log::error(true, "[GPUBridge][CUDA] Failed to unpack the host destination window");
+    return HostMemoryGPUResult::Failed;
+  }
+  const double milliseconds = std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+  OFX::Log::print(
+      "[GPUBridge][CUDA] COMPLETED %dx%d host-memory render in %.3f ms",
+      width, height, milliseconds);
+  return HostMemoryGPUResult::Succeeded;
 }
 #endif
 
@@ -1261,7 +1550,7 @@ void FadedBalancerUnifiedProcessor::processImagesMetal() {
 
   if (!_srcImg || !_dstImg) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: NULL image pointers - srcImg=%p, dstImg=%p", _srcImg, _dstImg);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   const OfxRectI &bounds = _srcImg->getBounds();
@@ -1277,21 +1566,25 @@ void FadedBalancerUnifiedProcessor::processImagesMetal() {
 
   if (!input || !output) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: NULL pixel data pointers - input=%p, output=%p", input, output);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   // _pMetalCmdQ is set via setGPURenderArgs() in the base ImageProcessor class
   void* metalCmdQueue = _pMetalCmdQ;
   if (!metalCmdQueue) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: NULL Metal command queue");
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesMetal: Calling Metal kernel with queue=%p, input=%p, output=%p",
                   metalCmdQueue, input, output);
 
-  RunMetalKernel(
-      metalCmdQueue, width, height, _fadeCorrection, _globalOffset,
+  const bool completed = RunMetalKernel(
+      metalCmdQueue, width, height, _fadeCorrection, _rangeRecoveryMode,
+      _rangeRecoveryReference, _rangeRecoveryDarkR, _rangeRecoveryDarkG,
+      _rangeRecoveryDarkB, _rangeRecoveryBrightR, _rangeRecoveryBrightG,
+      _rangeRecoveryBrightB, _rangeRecoveryStrength, _rangeRecoveryMaxGain,
+      _globalOffset,
       _globalShadows, _globalMidtones, _globalHighlights, _redOffset,
       _redShadows, _redMidtones, _redHighlights, _greenOffset, _greenShadows,
       _greenMidtones, _greenHighlights, _blueOffset, _blueShadows,
@@ -1303,6 +1596,11 @@ void FadedBalancerUnifiedProcessor::processImagesMetal() {
       _copyRedSource, _copyGreenSource, _copyBlueSource, _channelRemovalMode,
       _channelIsolation, _outputToCineon, _gain, input, output);
 
+  if (!completed) {
+    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: Metal kernel failed");
+    OFX::throwSuiteStatusException(kOfxStatFailed);
+  }
+
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesMetal: Metal kernel completed");
 }
 #endif
@@ -1311,9 +1609,135 @@ void FadedBalancerUnifiedProcessor::processImagesMetal() {
 // CPU FALLBACK PROCESSING
 ////////////////////////////////////////////////////////////////////////////////
 
-// CPU fallback (same as Metal/CPU implementation)
-float FadedBalancerUnifiedProcessor::safe_pow(float x, float y) {
-  return std::pow(std::max(x, 1e-9f), y);
+// CPU fallback. These helpers mirror the CUDA, Metal, and OpenCL kernels.
+float FadedBalancerUnifiedProcessor::safeSignedPow(float value, float exponent) {
+  if (!std::isfinite(value) || !std::isfinite(exponent) ||
+      std::abs(exponent - 1.0f) <= 1e-7f)
+    return value;
+  float magnitude = std::pow(std::abs(value), exponent);
+  if (!std::isfinite(magnitude))
+    return value;
+  return value < 0.0f ? -magnitude : magnitude;
+}
+
+float FadedBalancerUnifiedProcessor::recoveryChannelValue(
+    float r, float g, float b, int channel) const {
+  return channel == 0 ? r : (channel == 1 ? g : b);
+}
+
+float FadedBalancerUnifiedProcessor::recoveryReferenceValue(
+    float r, float g, float b, int channel) const {
+  int explicitChannel = _rangeRecoveryReference - 1;
+  if (explicitChannel >= 0 && explicitChannel <= 2 &&
+      explicitChannel != channel)
+    return recoveryChannelValue(r, g, b, explicitChannel);
+  if (channel == 0) return 0.5f * (g + b);
+  if (channel == 1) return 0.5f * (r + b);
+  return 0.5f * (r + g);
+}
+
+int FadedBalancerUnifiedProcessor::recoveryTargetChannel(bool brightReady) const {
+  if (_rangeRecoveryMode >= 2 && _rangeRecoveryMode <= 4)
+    return _rangeRecoveryMode - 2;
+  if (_rangeRecoveryMode != 1)
+    return -1;
+
+  float scores[3] = {0.0f, 0.0f, 0.0f};
+  const float dark[3] = {
+      _rangeRecoveryDarkR, _rangeRecoveryDarkG, _rangeRecoveryDarkB};
+  const float bright[3] = {
+      _rangeRecoveryBrightR, _rangeRecoveryBrightG, _rangeRecoveryBrightB};
+
+  for (int channel = 0; channel < 3; ++channel) {
+    int peerA = channel == 0 ? 1 : 0;
+    int peerB = channel == 2 ? 1 : 2;
+    if (channel == 1) peerB = 2;
+    if (!brightReady) {
+      float peerMin = std::min(dark[peerA], dark[peerB]);
+      float peerMax = std::max(dark[peerA], dark[peerB]);
+      scores[channel] = std::max(0.0f,
+          std::max(peerMin - dark[channel], dark[channel] - peerMax));
+      continue;
+    }
+    float span[3] = {bright[0] - dark[0], bright[1] - dark[1],
+                     bright[2] - dark[2]};
+    float referenceSpan = recoveryReferenceValue(
+        bright[0], bright[1], bright[2], channel) -
+        recoveryReferenceValue(dark[0], dark[1], dark[2], channel);
+    if (span[channel] <= 1e-6f || referenceSpan <= 1e-6f)
+      continue;
+    float spanMargin = (std::min(span[peerA], span[peerB]) - span[channel]) /
+                       referenceSpan;
+    float darkMargin = (std::min(dark[peerA], dark[peerB]) - dark[channel]) /
+                       referenceSpan;
+    float brightMargin =
+        (std::min(bright[peerA], bright[peerB]) - bright[channel]) /
+        referenceSpan;
+    scores[channel] = std::max(0.0f,
+        std::max(spanMargin, std::min(darkMargin, brightMargin)));
+  }
+
+  const float threshold = 0.02f;
+  const float margin = 1e-6f;
+  for (int channel = 0; channel < 3; ++channel) {
+    if (scores[channel] > threshold &&
+        scores[channel] > scores[(channel + 1) % 3] + margin &&
+        scores[channel] > scores[(channel + 2) % 3] + margin)
+      return channel;
+  }
+  return -1;
+}
+
+void FadedBalancerUnifiedProcessor::applyRangeRecovery(
+    float &r, float &g, float &b) const {
+  if (_rangeRecoveryMode == 0 || _rangeRecoveryStrength <= 0.0f ||
+      !std::isfinite(_rangeRecoveryStrength) ||
+      !std::isfinite(_rangeRecoveryMaxGain))
+    return;
+  const float dark[3] = {
+      _rangeRecoveryDarkR, _rangeRecoveryDarkG, _rangeRecoveryDarkB};
+  const float bright[3] = {
+      _rangeRecoveryBrightR, _rangeRecoveryBrightG, _rangeRecoveryBrightB};
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(dark[i]) || !std::isfinite(bright[i])) return;
+  }
+  float darkDistance = std::max(std::abs(dark[0]),
+      std::max(std::abs(dark[1]), std::abs(dark[2])));
+  if (darkDistance <= 1e-6f) return;
+  float brightDistance = std::max(std::abs(bright[0] - 1.0f),
+      std::max(std::abs(bright[1] - 1.0f), std::abs(bright[2] - 1.0f)));
+  bool brightReady = brightDistance > 1e-6f;
+  if (brightReady && (bright[0] <= dark[0] + 1e-6f ||
+      bright[1] <= dark[1] + 1e-6f || bright[2] <= dark[2] + 1e-6f))
+    return;
+
+  int channel = recoveryTargetChannel(brightReady);
+  if (channel < 0) return;
+  float input = recoveryChannelValue(r, g, b, channel);
+  float targetBlack = dark[channel];
+  float referenceBlack = recoveryReferenceValue(
+      dark[0], dark[1], dark[2], channel);
+  float darkOffset = referenceBlack - targetBlack;
+  float mapped = input + darkOffset;
+  if (brightReady) {
+    float targetWhite = bright[channel];
+    float referenceWhite = recoveryReferenceValue(
+        bright[0], bright[1], bright[2], channel);
+    float targetSpan = targetWhite + darkOffset - referenceBlack;
+    float referenceSpan = referenceWhite - referenceBlack;
+    if (targetSpan <= 1e-6f || referenceSpan <= 1e-6f) return;
+    float rawGain = referenceSpan / targetSpan;
+    if (!std::isfinite(rawGain) || rawGain <= 0.0f) return;
+    float gain = std::min(rawGain,
+        std::max(1.0f, std::min(_rangeRecoveryMaxGain, 8.0f)));
+    mapped = referenceBlack + (mapped - referenceBlack) * gain;
+  }
+  float strength = std::max(0.0f, std::min(_rangeRecoveryStrength, 1.0f));
+  float output = input + strength * (mapped - input);
+  if (!std::isfinite(output) && std::isfinite(input)) return;
+  if (channel == 0) r = output;
+  else if (channel == 1) g = output;
+  else b = output;
 }
 
 void FadedBalancerUnifiedProcessor::applyLGGO(
@@ -1327,9 +1751,9 @@ void FadedBalancerUnifiedProcessor::applyLGGO(
   r += shadowsR;
   g += shadowsG;
   b += shadowsB;
-  r = safe_pow(r, 1.0f / midtonesR);
-  g = safe_pow(g, 1.0f / midtonesG);
-  b = safe_pow(b, 1.0f / midtonesB);
+  r = safeSignedPow(r, 1.0f / midtonesR);
+  g = safeSignedPow(g, 1.0f / midtonesG);
+  b = safeSignedPow(b, 1.0f / midtonesB);
   r *= highlightsR;
   g *= highlightsG;
   b *= highlightsB;
@@ -1338,18 +1762,21 @@ void FadedBalancerUnifiedProcessor::applyLGGO(
 void FadedBalancerUnifiedProcessor::applyFadeCorrection(float &r, float &g,
                                                      float &b,
                                                      float fadeCorrection) {
-  if (fadeCorrection > 0.0f) {
+  if (fadeCorrection > 0.0f && std::isfinite(fadeCorrection)) {
+    float amount = std::max(0.0f, std::min(fadeCorrection, 1.0f));
     float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-    float contrastedLuma = luma * luma * (3.0f - 2.0f * luma);
-    float finalLuma = luma + (contrastedLuma - luma) * fadeCorrection;
+    float boundedLuma = std::max(0.0f, std::min(luma, 1.0f));
+    float boundedContrast = boundedLuma * boundedLuma *
+                            (3.0f - 2.0f * boundedLuma);
+    float finalLuma = luma + (boundedContrast - boundedLuma) * amount;
 
-    float satScale = 1.0f + fadeCorrection;
+    float satScale = 1.0f + amount * amount;
     float newR = luma + (r - luma) * satScale;
     float newG = luma + (g - luma) * satScale;
     float newB = luma + (b - luma) * satScale;
 
     float newLuma = newR * 0.2126f + newG * 0.7152f + newB * 0.0722f;
-    if (newLuma > 1e-9f) {
+    if (std::abs(newLuma) > 1e-9f) {
       float lumaScale = finalLuma / newLuma;
       r = newR * lumaScale;
       g = newG * lumaScale;
@@ -1358,29 +1785,92 @@ void FadedBalancerUnifiedProcessor::applyFadeCorrection(float &r, float &g,
   }
 }
 
-float FadedBalancerUnifiedProcessor::linearToCineon(float linear) {
-  if (linear <= 0.0f)
-    return 0.0f;
-  float mapped = (1023.0f * (0.30102999566f * std::log10(linear * 0.9f) +
-                             0.66666666667f)) /
-                 1023.0f;
-  return std::max(0.0f, std::min(mapped, 1.0f));
+float FadedBalancerUnifiedProcessor::diagnosticLogPreview(float value) {
+  if (std::isnan(value) || value <= 0.0f) return 0.0f;
+  if (std::isinf(value)) return 1.0f;
+  return 1.0f - 1.0f / (1.0f + value);
+}
+
+float FadedBalancerUnifiedProcessor::mixingTonalMask(
+    float r, float g, float b) const {
+  float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
+  float bounded = std::max(0.0f, std::min(luma, 1.0f));
+  float highlight = bounded * bounded;
+  return std::max(0.0f, std::min(1.0f,
+      (1.0f - highlight) * _mixingShadowsStrength +
+      highlight * _mixingHighlightsStrength));
 }
 
 
 #ifdef WITH_OPENCL
+FadedBalancerParams FadedBalancerUnifiedProcessor::makeOpenCLParams() const {
+  FadedBalancerParams params{};
+  params.rangeRecoveryMode = _rangeRecoveryMode;
+  params.rangeRecoveryReference = _rangeRecoveryReference;
+  params.rangeRecoveryDarkR = _rangeRecoveryDarkR;
+  params.rangeRecoveryDarkG = _rangeRecoveryDarkG;
+  params.rangeRecoveryDarkB = _rangeRecoveryDarkB;
+  params.rangeRecoveryBrightR = _rangeRecoveryBrightR;
+  params.rangeRecoveryBrightG = _rangeRecoveryBrightG;
+  params.rangeRecoveryBrightB = _rangeRecoveryBrightB;
+  params.rangeRecoveryStrength = _rangeRecoveryStrength;
+  params.rangeRecoveryMaxGain = _rangeRecoveryMaxGain;
+  params.fadeCorrection = _fadeCorrection;
+  params.globalOffset = _globalOffset;
+  params.globalShadows = _globalShadows;
+  params.globalMidtones = _globalMidtones;
+  params.globalHighlights = _globalHighlights;
+  params.redOffset = _redOffset;
+  params.redShadows = _redShadows;
+  params.redMidtones = _redMidtones;
+  params.redHighlights = _redHighlights;
+  params.greenOffset = _greenOffset;
+  params.greenShadows = _greenShadows;
+  params.greenMidtones = _greenMidtones;
+  params.greenHighlights = _greenHighlights;
+  params.blueOffset = _blueOffset;
+  params.blueShadows = _blueShadows;
+  params.blueMidtones = _blueMidtones;
+  params.blueHighlights = _blueHighlights;
+  params.preset = _preset;
+  params.preserveLuminance = _preserveLuminance ? 1 : 0;
+  params.redOutGreenIn = _redOutGreenIn;
+  params.redOutBlueIn = _redOutBlueIn;
+  params.greenOutRedIn = _greenOutRedIn;
+  params.greenOutBlueIn = _greenOutBlueIn;
+  params.blueOutRedIn = _blueOutRedIn;
+  params.blueOutGreenIn = _blueOutGreenIn;
+  params.redDarkenWith = _redDarkenWith;
+  params.redLightenWith = _redLightenWith;
+  params.greenDarkenWith = _greenDarkenWith;
+  params.greenLightenWith = _greenLightenWith;
+  params.blueDarkenWith = _blueDarkenWith;
+  params.blueLightenWith = _blueLightenWith;
+  params.copyRedSource = _copyRedSource;
+  params.copyGreenSource = _copyGreenSource;
+  params.copyBlueSource = _copyBlueSource;
+  params.channelRemovalMode = _channelRemovalMode;
+  params.channelIsolation = _channelIsolation;
+  params.mixingShadowsStrength = _mixingShadowsStrength;
+  params.mixingHighlightsStrength = _mixingHighlightsStrength;
+  params.donorLuminanceAdjust = _donorLuminanceAdjust;
+  params.outputToCineon = _outputToCineon ? 1 : 0;
+  params.gain = 1.0f;
+  return params;
+}
+
 void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesOpenCL: Starting OpenCL render");
 
   if (!_srcImg || !_dstImg) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: NULL image pointers - srcImg=%p, dstImg=%p", _srcImg, _dstImg);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   cl_command_queue queue = static_cast<cl_command_queue>(_pOpenCLCmdQ);
   if (!queue) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: NULL OpenCL command queue");
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   cl_context context = nullptr;
@@ -1390,13 +1880,13 @@ void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
   if (err != CL_SUCCESS || !context || !device) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Failed to query queue context/device: %s",
                     getOpenCLErrorString(err));
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   cl_kernel kernel = getKernelForQueue(queue);
   if (!kernel) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Failed to get OpenCL kernel for host queue");
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   const OfxRectI &bounds = _srcImg->getBounds();
@@ -1408,58 +1898,18 @@ void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
 
   if (!input || !output) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: NULL OpenCL buffers - input=%p, output=%p", input, output);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
-  FadedBalancerParams params;
-  params.fadeCorrection = _fadeCorrection;
-  params.globalOffset = _globalOffset;
-  params.globalShadows = _globalShadows;
-  params.globalMidtones = _globalMidtones;
-  params.globalHighlights = _globalHighlights;
-  params.redOffset = _redOffset;
-  params.redShadows = _redShadows;
-  params.redMidtones = _redMidtones;
-  params.redHighlights = _redHighlights;
-  params.greenOffset = _greenOffset;
-  params.greenShadows = _greenShadows;
-  params.greenMidtones = _greenMidtones;
-  params.greenHighlights = _greenHighlights;
-  params.blueOffset = _blueOffset;
-  params.blueShadows = _blueShadows;
-  params.blueMidtones = _blueMidtones;
-  params.blueHighlights = _blueHighlights;
-  params.preset = _preset;
-  params.preserveLuminance = _preserveLuminance ? 1 : 0;
-  params.redOutGreenIn = _redOutGreenIn;
-  params.redOutBlueIn = _redOutBlueIn;
-  params.greenOutRedIn = _greenOutRedIn;
-  params.greenOutBlueIn = _greenOutBlueIn;
-  params.blueOutRedIn = _blueOutRedIn;
-  params.blueOutGreenIn = _blueOutGreenIn;
-  params.redDarkenWith = _redDarkenWith;
-  params.redLightenWith = _redLightenWith;
-  params.greenDarkenWith = _greenDarkenWith;
-  params.greenLightenWith = _greenLightenWith;
-  params.blueDarkenWith = _blueDarkenWith;
-  params.blueLightenWith = _blueLightenWith;
-  params.copyRedSource = _copyRedSource;
-  params.copyGreenSource = _copyGreenSource;
-  params.copyBlueSource = _copyBlueSource;
-  params.channelRemovalMode = _channelRemovalMode;
-  params.channelIsolation = _channelIsolation;
-  params.mixingShadowsStrength = _mixingShadowsStrength;
-  params.mixingHighlightsStrength = _mixingHighlightsStrength;
-  params.donorLuminanceAdjust = _donorLuminanceAdjust;
-  params.outputToCineon = _outputToCineon ? 1 : 0;
-  params.gain = 1.0f;
+  FadedBalancerParams params = makeOpenCLParams();
 
   cl_mem paramsBuffer = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
                                        sizeof(FadedBalancerParams), &params, &err);
   if (err != CL_SUCCESS) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Failed to create params buffer: %s",
                     getOpenCLErrorString(err));
-    return;
+    clReleaseKernel(kernel);
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   err = clSetKernelArg(kernel, 0, sizeof(cl_mem), &input);
@@ -1471,7 +1921,8 @@ void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Failed to set kernel arguments: %s",
                     getOpenCLErrorString(err));
     clReleaseMemObject(paramsBuffer);
-    return;
+    clReleaseKernel(kernel);
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   size_t globalWorkSize[2] = { static_cast<size_t>(width), static_cast<size_t>(height) };
@@ -1480,178 +1931,128 @@ void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Failed to enqueue kernel: %s",
                     getOpenCLErrorString(err));
     clReleaseMemObject(paramsBuffer);
-    return;
+    clReleaseKernel(kernel);
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   err = clFinish(queue);
   if (err != CL_SUCCESS) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: clFinish failed: %s",
                     getOpenCLErrorString(err));
-  } else {
-    OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesOpenCL: OpenCL render complete");
+    clReleaseMemObject(paramsBuffer);
+    clReleaseKernel(kernel);
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   clReleaseMemObject(paramsBuffer);
+  clReleaseKernel(kernel);
+  OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesOpenCL: OpenCL render complete");
 }
 
-void FadedBalancerUnifiedProcessor::processWithOpenCL() {
-  OFX::Log::print("[FadedBalancerUnifiedProcessor] processWithOpenCL: Starting OpenCL processing");
-
-  OpenCLContext& oclContext = OpenCLContext::getInstance();
-  if (!oclContext.isInitialized()) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: OpenCL not initialized");
-    return;
+HostMemoryGPUResult FadedBalancerUnifiedProcessor::processHostMemoryOpenCL() {
+  if (!validateHostMemoryWindow(_srcImg, _dstImg, _renderWindow)) {
+    OFX::Log::error(true,
+                    "[GPUBridge][OpenCL] Requires non-empty matching byte, short, or float RGB/RGBA CPU images");
+    return HostMemoryGPUResult::Failed;
   }
 
-  if (!_srcImg || !_dstImg) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: NULL image pointers - srcImg=%p, dstImg=%p", _srcImg, _dstImg);
-    return;
+  cl_context context = nullptr;
+  cl_device_id device = nullptr;
+  if (!getSelfManagedOpenCLContext(context, device)) {
+    OFX::Log::print("[GPUBridge][OpenCL] No OpenCL GPU device is available");
+    return HostMemoryGPUResult::Unavailable;
   }
 
-  const OfxRectI &bounds = _srcImg->getBounds();
-  const int width = bounds.x2 - bounds.x1;
-  const int height = bounds.y2 - bounds.y1;
-
-  OFX::Log::print("[FadedBalancerUnifiedProcessor] processWithOpenCL: Image dimensions: %dx%d", width, height);
-
-  const float *input = static_cast<const float *>(_srcImg->getPixelData());
-  float *output = static_cast<float *>(_dstImg->getPixelData());
-
-  if (!input || !output) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: NULL pixel data pointers - input=%p, output=%p", input, output);
-    return;
+  const int width = _renderWindow.x2 - _renderWindow.x1;
+  const int height = _renderWindow.y2 - _renderWindow.y1;
+  std::vector<float> hostInput;
+  std::vector<float> hostOutput;
+  if (!packHostImageWindow(_srcImg, _renderWindow, hostInput)) {
+    OFX::Log::error(true, "[GPUBridge][OpenCL] Failed to pack the host source window");
+    return HostMemoryGPUResult::Failed;
   }
+  hostOutput.resize(hostInput.size());
+  const size_t bytes = hostInput.size() * sizeof(float);
 
-  cl_int err;
-  cl_context context = oclContext.getContext();
-  cl_command_queue queue = oclContext.getQueue();
-  cl_kernel kernel = oclContext.getKernel();
+  cl_int err = CL_SUCCESS;
+  cl_command_queue queue = clCreateCommandQueue(context, device, 0, &err);
+  cl_kernel kernel = nullptr;
+  cl_mem input = nullptr;
+  cl_mem output = nullptr;
+  cl_mem paramsBuffer = nullptr;
+  auto cleanup = [&]() {
+    if (paramsBuffer)
+      clReleaseMemObject(paramsBuffer);
+    if (output)
+      clReleaseMemObject(output);
+    if (input)
+      clReleaseMemObject(input);
+    if (kernel)
+      clReleaseKernel(kernel);
+    if (queue)
+      clReleaseCommandQueue(queue);
+  };
+  auto fail = [&](const char *stage, cl_int error) {
+    OFX::Log::error(true, "[GPUBridge][OpenCL] %s failed: %s", stage,
+                    getOpenCLErrorString(error));
+    cleanup();
+    return HostMemoryGPUResult::Failed;
+  };
 
-  // Create parameter struct
-  FadedBalancerParams params;
-  params.fadeCorrection = _fadeCorrection;
-  params.globalOffset = _globalOffset;
-  params.globalShadows = _globalShadows;
-  params.globalMidtones = _globalMidtones;
-  params.globalHighlights = _globalHighlights;
-  params.redOffset = _redOffset;
-  params.redShadows = _redShadows;
-  params.redMidtones = _redMidtones;
-  params.redHighlights = _redHighlights;
-  params.greenOffset = _greenOffset;
-  params.greenShadows = _greenShadows;
-  params.greenMidtones = _greenMidtones;
-  params.greenHighlights = _greenHighlights;
-  params.blueOffset = _blueOffset;
-  params.blueShadows = _blueShadows;
-  params.blueMidtones = _blueMidtones;
-  params.blueHighlights = _blueHighlights;
-  params.preset = _preset;
-  params.preserveLuminance = _preserveLuminance ? 1 : 0;
-  params.redOutGreenIn = _redOutGreenIn;
-  params.redOutBlueIn = _redOutBlueIn;
-  params.greenOutRedIn = _greenOutRedIn;
-  params.greenOutBlueIn = _greenOutBlueIn;
-  params.blueOutRedIn = _blueOutRedIn;
-  params.blueOutGreenIn = _blueOutGreenIn;
-  params.redDarkenWith = _redDarkenWith;
-  params.redLightenWith = _redLightenWith;
-  params.greenDarkenWith = _greenDarkenWith;
-  params.greenLightenWith = _greenLightenWith;
-  params.blueDarkenWith = _blueDarkenWith;
-  params.blueLightenWith = _blueLightenWith;
-  params.copyRedSource = _copyRedSource;
-  params.copyGreenSource = _copyGreenSource;
-  params.copyBlueSource = _copyBlueSource;
-  params.channelRemovalMode = _channelRemovalMode;
-  params.channelIsolation = _channelIsolation;
-  params.mixingShadowsStrength = _mixingShadowsStrength;
-  params.mixingHighlightsStrength = _mixingHighlightsStrength;
-  params.donorLuminanceAdjust = _donorLuminanceAdjust;
-  params.outputToCineon = _outputToCineon ? 1 : 0;
-  params.gain = 1.0f;
+  const auto started = std::chrono::steady_clock::now();
+  if (err != CL_SUCCESS || !queue)
+    return fail("clCreateCommandQueue", err);
+  kernel = getKernelForQueue(queue);
+  if (!kernel)
+    return fail("kernel creation", CL_INVALID_KERNEL);
+  input = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                         bytes, hostInput.data(), &err);
+  if (err != CL_SUCCESS || !input)
+    return fail("input buffer creation", err);
+  output = clCreateBuffer(context, CL_MEM_WRITE_ONLY, bytes, nullptr, &err);
+  if (err != CL_SUCCESS || !output)
+    return fail("output buffer creation", err);
+  FadedBalancerParams params = makeOpenCLParams();
+  paramsBuffer = clCreateBuffer(
+      context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+      sizeof(FadedBalancerParams), &params, &err);
+  if (err != CL_SUCCESS || !paramsBuffer)
+    return fail("parameter buffer creation", err);
 
-  // Create buffers
-  size_t imageSize = width * height * 4 * sizeof(float);
+  if ((err = clSetKernelArg(kernel, 0, sizeof(input), &input)) != CL_SUCCESS ||
+      (err = clSetKernelArg(kernel, 1, sizeof(output), &output)) != CL_SUCCESS ||
+      (err = clSetKernelArg(kernel, 2, sizeof(width), &width)) != CL_SUCCESS ||
+      (err = clSetKernelArg(kernel, 3, sizeof(height), &height)) != CL_SUCCESS ||
+      (err = clSetKernelArg(kernel, 4, sizeof(paramsBuffer), &paramsBuffer)) !=
+          CL_SUCCESS)
+    return fail("kernel argument setup", err);
 
-  cl_mem inputBuffer = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                                      imageSize, (void*)input, &err);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to create input buffer: %s",
-                    getOpenCLErrorString(err));
-    return;
+  const size_t workSize[2] = {static_cast<size_t>(width),
+                              static_cast<size_t>(height)};
+  err = clEnqueueNDRangeKernel(queue, kernel, 2, nullptr, workSize, nullptr, 0,
+                               nullptr, nullptr);
+  if (err != CL_SUCCESS)
+    return fail("kernel enqueue", err);
+  err = clEnqueueReadBuffer(queue, output, CL_TRUE, 0, bytes,
+                            hostOutput.data(), 0, nullptr, nullptr);
+  if (err != CL_SUCCESS)
+    return fail("device-to-host copy", err);
+
+  cleanup();
+  if (!unpackHostImageWindow(_dstImg, _renderWindow, hostOutput)) {
+    OFX::Log::error(true,
+                    "[GPUBridge][OpenCL] Failed to unpack the host destination window");
+    return HostMemoryGPUResult::Failed;
   }
-
-  cl_mem outputBuffer = clCreateBuffer(context, CL_MEM_WRITE_ONLY, imageSize, nullptr, &err);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to create output buffer: %s",
-                    getOpenCLErrorString(err));
-    clReleaseMemObject(inputBuffer);
-    return;
-  }
-
-  cl_mem paramsBuffer = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                                       sizeof(FadedBalancerParams), &params, &err);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to create params buffer: %s",
-                    getOpenCLErrorString(err));
-    clReleaseMemObject(inputBuffer);
-    clReleaseMemObject(outputBuffer);
-    return;
-  }
-
-  // Set kernel arguments
-  err = clSetKernelArg(kernel, 0, sizeof(cl_mem), &inputBuffer);
-  err |= clSetKernelArg(kernel, 1, sizeof(cl_mem), &outputBuffer);
-  err |= clSetKernelArg(kernel, 2, sizeof(cl_int), &width);
-  err |= clSetKernelArg(kernel, 3, sizeof(cl_int), &height);
-  err |= clSetKernelArg(kernel, 4, sizeof(cl_mem), &paramsBuffer);
-
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to set kernel arguments: %s",
-                    getOpenCLErrorString(err));
-    clReleaseMemObject(inputBuffer);
-    clReleaseMemObject(outputBuffer);
-    clReleaseMemObject(paramsBuffer);
-    return;
-  }
-
-  // Execute kernel
-  size_t globalWorkSize[2] = { (size_t)width, (size_t)height };
-  err = clEnqueueNDRangeKernel(queue, kernel, 2, nullptr, globalWorkSize, nullptr,
-                               0, nullptr, nullptr);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to enqueue kernel: %s",
-                    getOpenCLErrorString(err));
-    clReleaseMemObject(inputBuffer);
-    clReleaseMemObject(outputBuffer);
-    clReleaseMemObject(paramsBuffer);
-    return;
-  }
-
-  // Read results back
-  err = clEnqueueReadBuffer(queue, outputBuffer, CL_TRUE, 0, imageSize, output, 0, nullptr, nullptr);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: Failed to read output buffer: %s",
-                    getOpenCLErrorString(err));
-  }
-
-  // Ensure all commands complete before releasing buffers
-  err = clFinish(queue);
-  if (err != CL_SUCCESS) {
-    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processWithOpenCL: clFinish failed before buffer cleanup: %s",
-                    getOpenCLErrorString(err));
-  } else {
-    OFX::Log::print("[FadedBalancerUnifiedProcessor] processWithOpenCL: GPU synchronized, render complete");
-  }
-
-  // Cleanup
-  clReleaseMemObject(inputBuffer);
-  clReleaseMemObject(outputBuffer);
-  clReleaseMemObject(paramsBuffer);
-
-  OFX::Log::print("[FadedBalancerUnifiedProcessor] processWithOpenCL: OpenCL processing completed");
+  const double milliseconds = std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+  OFX::Log::print(
+      "[GPUBridge][OpenCL] COMPLETED %dx%d host-memory render in %.3f ms",
+      width, height, milliseconds);
+  return HostMemoryGPUResult::Succeeded;
 }
+
 #endif
 
 void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
@@ -1661,48 +2062,44 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
   OFX::Log::print("[FadedBalancerUnifiedProcessor] multiThreadProcessImages: CPU fallback active for window (%d,%d)->(%d,%d)",
                   p_ProcWindow.x1, p_ProcWindow.y1, p_ProcWindow.x2, p_ProcWindow.y2);
 
-  // Check input bit depth to handle 8-bit to float conversion
   OFX::BitDepthEnum srcBitDepth = _srcImg->getPixelDepth();
   OFX::BitDepthEnum dstBitDepth = _dstImg->getPixelDepth();
-  bool isInput8Bit = (srcBitDepth == OFX::eBitDepthUByte);
-
-  OFX::Log::print("[FadedBalancerUnifiedProcessor] multiThreadProcessImages: Source bit depth: %d (8-bit=%d), Destination bit depth: %d",
-                  (int)srcBitDepth, isInput8Bit, (int)dstBitDepth);
+  OFX::PixelComponentEnum srcComponents = _srcImg->getPixelComponents();
+  OFX::PixelComponentEnum dstComponents = _dstImg->getPixelComponents();
+  if (srcBitDepth != dstBitDepth ||
+      (srcBitDepth != OFX::eBitDepthUByte &&
+       srcBitDepth != OFX::eBitDepthUShort &&
+       srcBitDepth != OFX::eBitDepthFloat) ||
+      srcComponents != dstComponents ||
+      (srcComponents != OFX::ePixelComponentRGB &&
+       srcComponents != OFX::ePixelComponentRGBA)) {
+    OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] CPU render requires matching byte, short, or float RGB/RGBA images (source depth=%d, destination depth=%d, source components=%d, destination components=%d)",
+                    (int)srcBitDepth, (int)dstBitDepth,
+                    (int)srcComponents, (int)dstComponents);
+    OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+  }
 
   for (int y = p_ProcWindow.y1; y < p_ProcWindow.y2; ++y) {
     if (_effect.abort())
       break;
 
-    float *dstPix =
-        static_cast<float *>(_dstImg->getPixelAddress(p_ProcWindow.x1, y));
-
     for (int x = p_ProcWindow.x1; x < p_ProcWindow.x2; ++x) {
       void *srcPixPtr = _srcImg ? _srcImg->getPixelAddress(x, y) : nullptr;
+      void *dstPixPtr = _dstImg->getPixelAddress(x, y);
 
-      if (srcPixPtr) {
+      if (srcPixPtr && dstPixPtr) {
         float r, g, b, a;
+        float sourceRGBA[4];
+        if (!readHostPixelAsFloat(srcPixPtr, srcBitDepth, srcComponents,
+                                  sourceRGBA))
+          OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+        r = sourceRGBA[0];
+        g = sourceRGBA[1];
+        b = sourceRGBA[2];
+        a = sourceRGBA[3];
 
-        // Convert input to float based on bit depth
-        if (isInput8Bit) {
-          // 8-bit input: convert unsigned char [0-255] to float [0.0-1.0]
-          unsigned char *srcPix8 = static_cast<unsigned char *>(srcPixPtr);
-          r = srcPix8[0] / 255.0f;
-          g = srcPix8[1] / 255.0f;
-          b = srcPix8[2] / 255.0f;
-          a = srcPix8[3] / 255.0f;
-        } else {
-          // Float input: use directly
-          float *srcPixFloat = static_cast<float *>(srcPixPtr);
-          r = srcPixFloat[0];
-          g = srcPixFloat[1];
-          b = srcPixFloat[2];
-          a = srcPixFloat[3];
-        }
-
-        // Save original values for luminance preservation
-        float originalR = r;
-        float originalG = g;
-        float originalB = b;
+        // Stage 0: progressive two-point recovery in the input domain.
+        applyRangeRecovery(r, g, b);
 
         // Step 1: Global LGGO
         applyLGGO(r, g, b, _globalOffset, _globalOffset, _globalOffset,
@@ -1713,6 +2110,9 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
         // Step 2: Fade correction
         applyFadeCorrection(r, g, b, _fadeCorrection);
 
+        // Preserve Luminance is scoped to the per-channel stage only.
+        float preChannelLuma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
+
         // Step 3: Per-channel LGGO
         applyLGGO(r, g, b, _redOffset, _greenOffset, _blueOffset,
                   _redShadows, _greenShadows, _blueShadows,
@@ -1722,32 +2122,33 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
         // Step 4: Luminance preservation (optional)
         if (_preserveLuminance) {
           float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-          float originalLuma = originalR * 0.2126f + originalG * 0.7152f + originalB * 0.0722f;
-          if (luma > 1e-9f) {
-            float scale = originalLuma / luma;
+          if (std::abs(luma) > 1e-9f) {
+            float scale = preChannelLuma / luma;
             r *= scale;
             g *= scale;
             b *= scale;
           }
         }
 
-        // Step 5: Channel Mixer
-        {
-          float newR = r * 1.0f + g * _redOutGreenIn + b * _redOutBlueIn;
-          float newG = r * _greenOutRedIn + g * 1.0f + b * _greenOutBlueIn;
-          float newB = r * _blueOutRedIn + g * _blueOutGreenIn + b * 1.0f;
-          r = newR;
-          g = newG;
-          b = newB;
-        }
+        // One bounded tonal mask drives both matrix and min/max mixing.
+        float mixingMask = mixingTonalMask(r, g, b);
 
+        // Step 5: Channel Mixer. Donor luminance and tonal targeting apply to
+        // matrix mixing as well as to the min/max operations below.
+        {
+          float newR = r + (g * _redOutGreenIn + b * _redOutBlueIn) *
+                             _donorLuminanceAdjust;
+          float newG = g + (r * _greenOutRedIn + b * _greenOutBlueIn) *
+                             _donorLuminanceAdjust;
+          float newB = b + (r * _blueOutRedIn + g * _blueOutGreenIn) *
+                             _donorLuminanceAdjust;
+          r += (newR - r) * mixingMask;
+          g += (newG - g) * mixingMask;
+          b += (newB - b) * mixingMask;
+        }
         // Step 6: Enhanced Mixing
         {
-          float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-          float shadowMask = (1.0f - luma * luma) * _mixingShadowsStrength;
-          float highlightMask = (luma * luma) * _mixingHighlightsStrength;
-          float mixingMask = std::max(0.0f, std::min(1.0f, shadowMask + highlightMask));
-
+          mixingMask = mixingTonalMask(r, g, b);
           float origR = r;
           float origG = g;
           float origB = b;
@@ -1793,18 +2194,18 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
         }
 
         // Step 7: Channel Replacement
-        if (_copyRedSource == 1)
-          r = g;
-        else if (_copyRedSource == 2)
-          r = b;
-        if (_copyGreenSource == 1)
-          g = r;
-        else if (_copyGreenSource == 2)
-          g = b;
-        if (_copyBlueSource == 1)
-          b = r;
-        else if (_copyBlueSource == 2)
-          b = g;
+        float replacementR = r;
+        float replacementG = g;
+        float replacementB = b;
+        if (_copyRedSource == 1) replacementR = g;
+        else if (_copyRedSource == 2) replacementR = b;
+        if (_copyGreenSource == 1) replacementG = r;
+        else if (_copyGreenSource == 2) replacementG = b;
+        if (_copyBlueSource == 1) replacementB = r;
+        else if (_copyBlueSource == 2) replacementB = g;
+        r = replacementR;
+        g = replacementG;
+        b = replacementB;
 
         // Step 8: Channel Removal
         if (_channelRemovalMode == 1 || _channelRemovalMode == 4)
@@ -1823,27 +2224,21 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
           r = g = b;
         }
 
-        // Step 10: Output to Cineon (optional)
+        // Step 10: diagnostic display compression (legacy parameter ID kept).
         if (_outputToCineon) {
-          r = linearToCineon(r);
-          g = linearToCineon(g);
-          b = linearToCineon(b);
+          r = diagnosticLogPreview(r);
+          g = diagnosticLogPreview(g);
+          b = diagnosticLogPreview(b);
         }
 
-        // Step 11: Final clamp
-        r = std::max(0.0f, std::min(r, 4.0f));
-        g = std::max(0.0f, std::min(g, 4.0f));
-        b = std::max(0.0f, std::min(b, 4.0f));
-
-        dstPix[0] = r;
-        dstPix[1] = g;
-        dstPix[2] = b;
-        dstPix[3] = a;
-      } else {
-        dstPix[0] = dstPix[1] = dstPix[2] = dstPix[3] = 0.0f;
+        const float destinationRGBA[4] = {r, g, b, a};
+        if (!writeHostPixelFromFloat(dstPixPtr, dstBitDepth, dstComponents,
+                                     destinationRGBA))
+          OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+      } else if (dstPixPtr) {
+        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        writeHostPixelFromFloat(dstPixPtr, dstBitDepth, dstComponents, zero);
       }
-
-      dstPix += 4;
     }
   }
 
@@ -1855,7 +2250,12 @@ void FadedBalancerUnifiedProcessor::setSrcImg(OFX::Image *p_SrcImg) {
 }
 
 void FadedBalancerUnifiedProcessor::setFilmParams(
-    float fadeCorrection, float globalOffset, float globalShadows,
+    float fadeCorrection, int rangeRecoveryMode, int rangeRecoveryReference,
+    float rangeRecoveryDarkR, float rangeRecoveryDarkG,
+    float rangeRecoveryDarkB, float rangeRecoveryBrightR,
+    float rangeRecoveryBrightG, float rangeRecoveryBrightB,
+    float rangeRecoveryStrength, float rangeRecoveryMaxGain,
+    float globalOffset, float globalShadows,
     float globalMidtones, float globalHighlights, float redOffset,
     float redShadows, float redMidtones, float redHighlights, float greenOffset,
     float greenShadows, float greenMidtones, float greenHighlights,
@@ -1870,6 +2270,16 @@ void FadedBalancerUnifiedProcessor::setFilmParams(
     int copyBlueSource, int channelRemovalMode, int channelIsolation,
     bool outputToCineon, float gain) {
   _fadeCorrection = fadeCorrection;
+  _rangeRecoveryMode = rangeRecoveryMode;
+  _rangeRecoveryReference = rangeRecoveryReference;
+  _rangeRecoveryDarkR = rangeRecoveryDarkR;
+  _rangeRecoveryDarkG = rangeRecoveryDarkG;
+  _rangeRecoveryDarkB = rangeRecoveryDarkB;
+  _rangeRecoveryBrightR = rangeRecoveryBrightR;
+  _rangeRecoveryBrightG = rangeRecoveryBrightG;
+  _rangeRecoveryBrightB = rangeRecoveryBrightB;
+  _rangeRecoveryStrength = rangeRecoveryStrength;
+  _rangeRecoveryMaxGain = rangeRecoveryMaxGain;
   _globalOffset = globalOffset;
   _globalShadows = globalShadows;
   _globalMidtones = globalMidtones;
@@ -1931,6 +2341,22 @@ public:
   virtual void purgeCaches();
 
 private:
+  struct FrameAnalysisResult {
+    bool detected = false;
+    int targetChannel = -1;
+    double dark[3] = {0.0, 0.0, 0.0};
+    double bright[3] = {1.0, 1.0, 1.0};
+    double severity = 0.0;
+    double confidence = 0.0;
+    size_t acceptedSamples = 0;
+    std::string message;
+  };
+
+  OFX::ChoiceParam *_rangeRecoveryMode, *_rangeRecoveryReference;
+  OFX::RGBParam *_rangeRecoveryDark, *_rangeRecoveryBright;
+  OFX::DoubleParam *_rangeRecoveryStrength, *_rangeRecoveryMaxGain;
+  OFX::PushButtonParam *_analyzeFrame;
+  OFX::StringParam *_analysisStatus;
   OFX::DoubleParam *_fadeCorrection;
   OFX::DoubleParam *_globalOffset, *_globalShadows, *_globalMidtones,
       *_globalHighlights;
@@ -1953,6 +2379,7 @@ private:
   OFX::ChoiceParam *_channelRemovalMode;
   OFX::ChoiceParam *_channelIsolation;
   OFX::BooleanParam *_outputToCineon;
+  OFX::BooleanParam *_presetTonalOnly;
 
   // Template management parameters
   OFX::StringParam *_saveTemplateName;
@@ -1962,6 +2389,7 @@ private:
   // Template state
   int _lastPresetIndex;
   bool _isApplyingTemplate;
+  bool _isAnalyzingFrame;
 
   OFX::Clip *_srcClip;
   OFX::Clip *_dstClip;
@@ -1971,12 +2399,14 @@ private:
   void applyTemplate(const TemplateData& templateData, double time);
   void updatePresetDropdown();
   void applyBuiltInPreset(int presetIndex, double time);
+  FrameAnalysisResult analyzeCurrentFrame(double time);
+  void applyCurrentFrameAnalysis(double time);
 };
 
 using namespace OFX;
 
 namespace {
-  bool isPhoenixOrVegas();
+  bool usesCompatibilityLayout();
 
   // Rotating About message: one per instance (Peruvian / Arequipeño / Event Horizon / Org XIII / Luis Miguel)
   const char* aboutMessageForInstance(OfxImageEffectHandle handle) {
@@ -2010,37 +2440,32 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     : ImageEffect(p_Handle) {
   // Ensure logging is initialized (may have been initialized in getPluginIDs or load)
   if (!OFX::Log::isOpen()) {
-    const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
-    if (logFile) {
-      OFX::Log::setFileName(logFile);
-    } else {
-      // Use TEMP directory for reliable logging on Windows
-      char tempPath[512];
-      const char* temp = getenv("TEMP");
-      if (temp) {
-        snprintf(tempPath, sizeof(tempPath), "%s\\FadedBalancerPro_Unified.log", temp);
-        OFX::Log::setFileName(tempPath);
-      } else {
-        OFX::Log::setFileName("C:\\Temp\\FadedBalancerPro_Unified.log");
-      }
-    }
+    configureLogFile();
     OFX::Log::open();
   }
-  
+
   OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction started");
   OFX::Log::print("[FadedBalancerUnified] Constructor - Fetching clips...");
-  
+
   _srcClip = fetchClip(kOfxImageEffectSimpleSourceClipName);
   _dstClip = fetchClip(kOfxImageEffectOutputClipName);
-  
+
   if (_srcClip && _dstClip) {
     OFX::Log::print("[FadedBalancerUnified] Constructor - Clips fetched successfully");
   } else {
     OFX::Log::error(true, "[FadedBalancerUnified] Constructor - Failed to fetch clips");
   }
-  
+
   OFX::Log::print("[FadedBalancerUnified] Constructor - Fetching parameters...");
 
+  _rangeRecoveryMode = fetchChoiceParam("rangeRecoveryMode");
+  _rangeRecoveryReference = fetchChoiceParam("rangeRecoveryReference");
+  _rangeRecoveryDark = fetchRGBParam("rangeRecoveryDark");
+  _rangeRecoveryBright = fetchRGBParam("rangeRecoveryBright");
+  _rangeRecoveryStrength = fetchDoubleParam("rangeRecoveryStrength");
+  _rangeRecoveryMaxGain = fetchDoubleParam("rangeRecoveryMaxGain");
+  _analyzeFrame = fetchPushButtonParam("analyzeFrame");
+  _analysisStatus = fetchStringParam("analysisStatus");
   _fadeCorrection = fetchDoubleParam("fadeCorrection");
   _globalOffset = fetchDoubleParam("globalOffset");
   _globalShadows = fetchDoubleParam("globalShadows");
@@ -2085,9 +2510,13 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   _channelRemovalMode = fetchChoiceParam("channelRemovalMode");
   _channelIsolation = fetchChoiceParam("channelIsolation");
   _outputToCineon = fetchBooleanParam("outputToCineon");
+  _presetTonalOnly = fetchBooleanParam("presetTonalOnly");
 
   // Validate all REQUIRED parameters were fetched successfully (before trying optional ones)
-  if (!_fadeCorrection || !_globalOffset || !_globalShadows || !_globalMidtones ||
+  if (!_rangeRecoveryMode || !_rangeRecoveryReference || !_rangeRecoveryDark ||
+      !_rangeRecoveryBright || !_rangeRecoveryStrength || !_rangeRecoveryMaxGain ||
+      !_analyzeFrame || !_analysisStatus ||
+      !_fadeCorrection || !_globalOffset || !_globalShadows || !_globalMidtones ||
       !_globalHighlights || !_redOffset || !_redShadows || !_redMidtones ||
       !_redHighlights || !_greenOffset || !_greenShadows || !_greenMidtones ||
       !_greenHighlights || !_blueOffset || !_blueShadows || !_blueMidtones ||
@@ -2095,7 +2524,8 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
       !_greenDarkenWith || !_greenLightenWith || !_blueDarkenWith || !_blueLightenWith ||
       !_mixingShadowsStrength || !_mixingHighlightsStrength || !_donorLuminanceAdjust ||
       !_copyRedSource || !_copyGreenSource || !_copyBlueSource || !_channelRemovalMode ||
-      !_channelIsolation || !_outputToCineon || !_srcClip || !_dstClip) {
+      !_channelIsolation || !_outputToCineon || !_presetTonalOnly ||
+      !_srcClip || !_dstClip) {
     OFX::Log::error(true, "[FadedBalancerUnified] Constructor: Failed to fetch one or more required parameters");
     throw std::runtime_error("Failed to fetch required plugin parameters");
   }
@@ -2129,6 +2559,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   // Initialize template state
   _lastPresetIndex = 0;
   _isApplyingTemplate = false;
+  _isAnalyzingFrame = false;
   OFX::Log::print("[FadedBalancerUnified] Constructor - Template state initialized");
 
   // Update preset dropdown with custom templates (only if template params are available)
@@ -2158,6 +2589,19 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
 void FadedBalancerUnified::collectAllParameters(TemplateData& templateData, double time) {
   OFX::Log::print("[FadedBalancerUnified] collectAllParameters: Starting parameter collection at time %f", time);
   double val;
+  double recoveryR, recoveryG, recoveryB;
+  _rangeRecoveryDark->getValueAtTime(time, recoveryR, recoveryG, recoveryB);
+  templateData.doubleParams["rangeRecoveryDarkR"] = recoveryR;
+  templateData.doubleParams["rangeRecoveryDarkG"] = recoveryG;
+  templateData.doubleParams["rangeRecoveryDarkB"] = recoveryB;
+  _rangeRecoveryBright->getValueAtTime(time, recoveryR, recoveryG, recoveryB);
+  templateData.doubleParams["rangeRecoveryBrightR"] = recoveryR;
+  templateData.doubleParams["rangeRecoveryBrightG"] = recoveryG;
+  templateData.doubleParams["rangeRecoveryBrightB"] = recoveryB;
+  _rangeRecoveryStrength->getValueAtTime(time, val);
+  templateData.doubleParams["rangeRecoveryStrength"] = val;
+  _rangeRecoveryMaxGain->getValueAtTime(time, val);
+  templateData.doubleParams["rangeRecoveryMaxGain"] = val;
   _fadeCorrection->getValueAtTime(time, val);
   templateData.doubleParams["fadeCorrection"] = val;
   _globalOffset->getValueAtTime(time, val);
@@ -2212,6 +2656,10 @@ void FadedBalancerUnified::collectAllParameters(TemplateData& templateData, doub
   templateData.doubleParams["donorLuminanceAdjust"] = val;
 
   int ival;
+  _rangeRecoveryMode->getValueAtTime(time, ival);
+  templateData.intParams["rangeRecoveryMode"] = ival;
+  _rangeRecoveryReference->getValueAtTime(time, ival);
+  templateData.intParams["rangeRecoveryReference"] = ival;
   _redDarkenWith->getValueAtTime(time, ival);
   templateData.intParams["redDarkenWith"] = ival;
   _redLightenWith->getValueAtTime(time, ival);
@@ -2240,6 +2688,8 @@ void FadedBalancerUnified::collectAllParameters(TemplateData& templateData, doub
   templateData.boolParams["preserveLuminance"] = bval;
   _outputToCineon->getValueAtTime(time, bval);
   templateData.boolParams["outputToCineon"] = bval;
+  _presetTonalOnly->getValueAtTime(time, bval);
+  templateData.boolParams["presetTonalOnly"] = bval;
 
   OFX::Log::print("[FadedBalancerUnified] collectAllParameters: Collected %zu double, %zu int, %zu bool parameters",
                   templateData.doubleParams.size(), templateData.intParams.size(), templateData.boolParams.size());
@@ -2249,9 +2699,22 @@ void FadedBalancerUnified::applyTemplate(const TemplateData& templateData, doubl
   OFX::Log::print("[FadedBalancerUnified] applyTemplate: Applying template '%s' at time %f", templateData.name.c_str(), time);
   _isApplyingTemplate = true;
 
+  double recoveryDarkR = 0.0, recoveryDarkG = 0.0, recoveryDarkB = 0.0;
+  double recoveryBrightR = 1.0, recoveryBrightG = 1.0, recoveryBrightB = 1.0;
+  _rangeRecoveryDark->getValue(recoveryDarkR, recoveryDarkG, recoveryDarkB);
+  _rangeRecoveryBright->getValue(recoveryBrightR, recoveryBrightG, recoveryBrightB);
+
   // Apply double parameters (use setValue to avoid creating keyframes)
   for (const auto& p : templateData.doubleParams) {
-    if (p.first == "fadeCorrection") _fadeCorrection->setValue(p.second);
+    if (p.first == "rangeRecoveryDarkR") recoveryDarkR = p.second;
+    else if (p.first == "rangeRecoveryDarkG") recoveryDarkG = p.second;
+    else if (p.first == "rangeRecoveryDarkB") recoveryDarkB = p.second;
+    else if (p.first == "rangeRecoveryBrightR") recoveryBrightR = p.second;
+    else if (p.first == "rangeRecoveryBrightG") recoveryBrightG = p.second;
+    else if (p.first == "rangeRecoveryBrightB") recoveryBrightB = p.second;
+    else if (p.first == "rangeRecoveryStrength") _rangeRecoveryStrength->setValue(p.second);
+    else if (p.first == "rangeRecoveryMaxGain") _rangeRecoveryMaxGain->setValue(p.second);
+    else if (p.first == "fadeCorrection") _fadeCorrection->setValue(p.second);
     else if (p.first == "globalOffset") _globalOffset->setValue(p.second);
     else if (p.first == "globalShadows") _globalShadows->setValue(p.second);
     else if (p.first == "globalMidtones") _globalMidtones->setValue(p.second);
@@ -2278,10 +2741,14 @@ void FadedBalancerUnified::applyTemplate(const TemplateData& templateData, doubl
     else if (p.first == "mixingHighlightsStrength") _mixingHighlightsStrength->setValue(p.second);
     else if (p.first == "donorLuminanceAdjust") _donorLuminanceAdjust->setValue(p.second);
   }
+  _rangeRecoveryDark->setValue(recoveryDarkR, recoveryDarkG, recoveryDarkB);
+  _rangeRecoveryBright->setValue(recoveryBrightR, recoveryBrightG, recoveryBrightB);
 
   // Apply int parameters (use setValue to avoid creating keyframes)
   for (const auto& p : templateData.intParams) {
-    if (p.first == "redDarkenWith") _redDarkenWith->setValue(p.second);
+    if (p.first == "rangeRecoveryMode") _rangeRecoveryMode->setValue(p.second);
+    else if (p.first == "rangeRecoveryReference") _rangeRecoveryReference->setValue(p.second);
+    else if (p.first == "redDarkenWith") _redDarkenWith->setValue(p.second);
     else if (p.first == "redLightenWith") _redLightenWith->setValue(p.second);
     else if (p.first == "greenDarkenWith") _greenDarkenWith->setValue(p.second);
     else if (p.first == "greenLightenWith") _greenLightenWith->setValue(p.second);
@@ -2298,6 +2765,7 @@ void FadedBalancerUnified::applyTemplate(const TemplateData& templateData, doubl
   for (const auto& p : templateData.boolParams) {
     if (p.first == "preserveLuminance") _preserveLuminance->setValue(p.second);
     else if (p.first == "outputToCineon") _outputToCineon->setValue(p.second);
+    else if (p.first == "presetTonalOnly") _presetTonalOnly->setValue(p.second);
   }
 
   _isApplyingTemplate = false;
@@ -2312,6 +2780,8 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
   // presetIndex is 1-10 for built-in presets (mapped from UI index 2-11)
   OFX::Log::print("[FadedBalancerUnified] applyBuiltInPreset: Applying preset %d at time %f", presetIndex, time);
   _isApplyingTemplate = true;
+  bool tonalOnly = false;
+  _presetTonalOnly->getValue(tonalOnly);
 
   // Reset all parameters to defaults first (use setValue to avoid keyframes)
   _globalOffset->setValue(0.0);
@@ -2338,18 +2808,18 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
     _globalHighlights->setValue(0.920);
     _redMidtones->setValue(0.437);
     _redHighlights->setValue(1.426);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 2) { // Balanced Aggregate
     _globalOffset->setValue(0.035);
     _redMidtones->setValue(0.325);
     _redHighlights->setValue(1.269);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 3) { // Red Compress Hi Lift
     _globalOffset->setValue(0.043);
     _globalHighlights->setValue(1.112);
     _redMidtones->setValue(0.212);
     _redHighlights->setValue(1.269);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 4) { // Red Comp Blue Tweak
     _globalHighlights->setValue(1.089);
     _redMidtones->setValue(0.280);
@@ -2363,14 +2833,14 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
     _redMidtones->setValue(1.471);
     _redHighlights->setValue(3.000);
     _greenHighlights->setValue(0.954);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 6) { // Mild Corrective
     _globalOffset->setValue(0.097);
     _globalHighlights->setValue(0.842);
     _redMidtones->setValue(0.325);
     _redHighlights->setValue(1.000);
     _blueHighlights->setValue(1.067);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 7) { // Neutral Red Mid Tweak
     _globalOffset->setValue(-0.043);
     _redMidtones->setValue(0.617);
@@ -2381,7 +2851,7 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
     _redShadows->setValue(0.004);
     _redMidtones->setValue(0.235);
     _redHighlights->setValue(1.426);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 9) { // Neg Offset Blue Cut
     _globalOffset->setValue(-0.167);
     _globalHighlights->setValue(1.067);
@@ -2389,13 +2859,13 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
     _redHighlights->setValue(1.629);
     _blueShadows->setValue(-0.260);
     _blueHighlights->setValue(1.179);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   } else if (presetIndex == 10) { // Highlight Lift Blue Shadow
     _globalOffset->setValue(0.035);
     _globalHighlights->setValue(1.200);
     _blueShadows->setValue(-0.080);
     _blueHighlights->setValue(1.060);
-    _blueDarkenWith->setValue(2);
+    if (!tonalOnly) _blueDarkenWith->setValue(2);
   }
 
   _isApplyingTemplate = false;
@@ -2405,13 +2875,13 @@ void FadedBalancerUnified::applyBuiltInPreset(int presetIndex, double time) {
 void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER START ==========");
   OFX::Log::print("[FadedBalancerUnified] render: Time: %f", p_Args.time);
-  OFX::Log::print("[FadedBalancerUnified] render: Render window: (%d,%d) -> (%d,%d)", 
-                  p_Args.renderWindow.x1, p_Args.renderWindow.y1, 
+  OFX::Log::print("[FadedBalancerUnified] render: Render window: (%d,%d) -> (%d,%d)",
+                  p_Args.renderWindow.x1, p_Args.renderWindow.y1,
                   p_Args.renderWindow.x2, p_Args.renderWindow.y2);
 
   if (!_srcClip || !_dstClip) {
     OFX::Log::error(true, "[FadedBalancerUnified] render: NULL clips - srcClip=%p, dstClip=%p", _srcClip, _dstClip);
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   OFX::Log::print("[FadedBalancerUnified] render: Fetching source and destination images...");
@@ -2420,14 +2890,14 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
 
   if (!srcImg.get() || !dstImg.get()) {
     OFX::Log::error(true, "[FadedBalancerUnified] render: Failed to fetch images - srcImg=%p, dstImg=%p", srcImg.get(), dstImg.get());
-    return;
+    OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
   OFX::Log::print("[FadedBalancerUnified] render: Images fetched successfully");
-  OFX::Log::print("[FadedBalancerUnified] render: Source image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)", 
+  OFX::Log::print("[FadedBalancerUnified] render: Source image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)",
                   (int)srcImg->getPixelComponents(), (int)srcImg->getPixelDepth(),
                   srcImg->getRenderScale().x, srcImg->getRenderScale().y);
-  OFX::Log::print("[FadedBalancerUnified] render: Destination image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)", 
+  OFX::Log::print("[FadedBalancerUnified] render: Destination image - Components: %d, BitDepth: %d, Scale: (%.2f,%.2f)",
                   (int)dstImg->getPixelComponents(), (int)dstImg->getPixelDepth(),
                   dstImg->getRenderScale().x, dstImg->getRenderScale().y);
 
@@ -2460,137 +2930,47 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
                   srcBounds.x1, srcBounds.y1, srcBounds.x2, srcBounds.y2,
                   dstBounds.x1, dstBounds.y1, dstBounds.x2, dstBounds.y2);
 
-  // Check for CUDA enable property
-  // Note: OpenFX C++ wrapper mostly hides raw property access, relying on
-  // specific actions. But RenderArguments doesn't always expose custom props
-  // directly in all wrapper versions. However, we can access the action IN
-  // arguments.
+  // DIAMANT 15 reports the render-action upper corner as inclusive even
+  // though OfxRectI uses an exclusive upper corner. Expand only the matching
+  // last row/column, and only inside the fetched image bounds, so full-frame
+  // renders do not silently leave a one-pixel strip unprocessed.
+  OfxRectI effectiveRenderWindow = p_Args.renderWindow;
+  OFX::ImageEffectHostDescription *hostDesc =
+      OFX::getImageEffectHostDescription();
+  const bool isDiamantHost = hostDesc &&
+      (hostDesc->hostName.find("DIAMANT") != std::string::npos ||
+       hostDesc->hostName.find("Diamant") != std::string::npos ||
+       hostDesc->hostName.find("Dustbuster") != std::string::npos ||
+       hostDesc->hostName.find("DustBuster") != std::string::npos);
+  if (isDiamantHost) {
+    bool normalized = false;
+    if (effectiveRenderWindow.x2 == dstBounds.x2 - 1 &&
+        effectiveRenderWindow.x2 < srcBounds.x2) {
+      effectiveRenderWindow.x2 = std::min(srcBounds.x2, dstBounds.x2);
+      normalized = true;
+    }
+    if (effectiveRenderWindow.y2 == dstBounds.y2 - 1 &&
+        effectiveRenderWindow.y2 < srcBounds.y2) {
+      effectiveRenderWindow.y2 = std::min(srcBounds.y2, dstBounds.y2);
+      normalized = true;
+    }
+    if (normalized) {
+      OFX::Log::print(
+          "[FadedBalancerUnified] render: Normalized DIAMANT inclusive render window to (%d,%d)->(%d,%d)",
+          effectiveRenderWindow.x1, effectiveRenderWindow.y1,
+          effectiveRenderWindow.x2, effectiveRenderWindow.y2);
+    }
+  }
 
-  // Actually, OFX::ImageEffect::render wrapper in support lib usually doesn't
-  // expose raw prop set easily unless we assume it's available. BUT: The user's
-  // metadata says this is based on a standard OFX wrapper. We can try to get
-  // properties from the InArgs if available, or assume typical behavior. Wait,
-  // `p_Args` is a simplified struct. We need to look at how
-  // `ofxsImageEffect.cpp` calls render. Standard `ofxsImageEffect` doesn't pass
-  // the property set handle to `render`. However, typically one would check
-  // `OpenGLEnabled` etc.
-
-  // For CUDA, we need to inspect the 'kOfxImageEffectPropCudaEnabled' on the
-  // action's input properties. The `OFX::ImageEffect` class has `getInArgs()`?
-  // No. But strictly speaking, we are inside `render`. If we want to support
-  // zero-copy specific logic, we might need to access the property set. Since
-  // `ofxsSupport` hides it, we might have to hack it or assume if we are
-  // compelled to use CUDA, we use it.
-
-  // Wait, let's look at `kOfxImageEffectPropCudaStream`.
-  // It is passed in the Action's `inArgs`.
-  // `OFX::ImageEffect` doesn't expose `inArgs` directly to `render`.
-  // WE MUST MODIFY `ofxsImageEffect.h` or similar if we want to access it
-  // cleanly, OR... Many plugins just assume if
-  // `kOfxImageEffectPropCudaRenderSupported` was set to true, and we are here,
-  // we might check if the pointer is a device pointer? No that's risky.
-
-  // Let's look at how typical Resolve plugins do it.
-  // They often override the main entry point or use a modified wrapper.
-  // Assuming this codebase uses standard `ofxs`, we might have a limitation.
-  // However, most modern wrappers DO pass `inArgs` or have a way to get it.
-
-  // Let's assume for now we can't easily get clean `inArgs` without modifying
-  // the support lib. BUT: `OFX::ImageEffect` usually has `renderAction` hook?
-  // No.
-
-  // Alternative: Check if `srcImg` provides an extension property?
-  // `srcImg->getPixelData()` returns a pointer.
-
-  // Actually, wait. `FadedBalancerPro_Metal.cpp` uses `_pMetalCmdQ`.
-  // Where is `_pMetalCmdQ` coming from?
-  // Searching the Metal file...
-  // It uses `kOfxImageEffectPropMetalCommandQueue`.
-  // But HOW does it get it?
-  // Ah, the library probably has extensions.
-  // Let's check `ofxsImageEffect.h` or just assume standard `ofxs` doesn't have
-  // it. Wait, I see `_pMetalCmdQ` in the Metal kernel call but in the class
-  // definition... `RunMetalKernel( _pMetalCmdQ, ...)`
-  // `_pMetalCmdQ` is not a standard member of `OFX::ImageProcessor` or
-  // `OFX::ImageEffect`. It must be effectively retrieved somehow. Let's assume
-  // the user has a way to get it or I should check
-  // `src/FadedBalancerPro_Metal.cpp` again CAREFULLY.
-
-  // I will assume for this task that I need to manually get the property if
-  // possible, OR that `FadedBalancerPro_Metal` has some trick. Let's check
-  // `FadedBalancerPro_Metal.cpp` again for `_pMetalCmdQ`. I actually didn't
-  // search for where `_pMetalCmdQ` is defined in the snippet I read. It was
-  // passed to `RunMetalKernel` inside `processImagesMetal`. But where did
-  // `FadedBalancerProcessor` get it?
-
-  // Ah! `OFX::ImageProcessor` in this project might have been modified to
-  // include `_pMetalCmdQ`. Or `FadedBalancerPro_Metal.cpp` has a member
-  // variable. I need to check `ofxsImageEffect.h` I viewed earlier. Step 23 was
-  // `ofxGPURender.h`. Step 19 listed `ofxsImageEffect.h`. I should check
-  // `ofxsImageEffect.h` content to see if it has GPU members.
-
-  // BUT, to be safe and quick:
-  // I will basically replicate the pattern.
-  // I'll define `_cudaStream` in my processor and try to populate it.
-  // If `OFX::ImageProcessor` doesn't populate it automatically, I might need to
-  // fetch it in `render` using `getProperty` on the effect? No, it's on the
-  // action args.
-
-  // Implementing `render` in the main class:
-  // We instantiate `FadedBalancerUnifiedProcessor`.
-  // We can try to use `OFX::ImageEffect::getInArgsPropSet()` if it exists?
-  // Unlike raw C API, C++ wrapping shields us.
-  // However, we can use `fetchSuite` to get PropertySuite and query the action
-  // args explicitly? No, we don't have the handle.
-
-  // Let's look at `FadedBalancerPro_Metal.cpp` again? I better.
-  // But I risk using too many steps.
-  // I will assume I can get the properties.
-  // Actually, I can use the raw `gPropHost` if global index is available, but
-  // that's ugly.
-
-  // NOTE: If I look at `ofxGPURender.h`, it defines strings.
-  // Let's assume standard OFX Support Library pattern:
-  // The `render` function in C++ wrapper usually just calls
-  // `processor.process()`.
-
-  // I will write the code to look for `kOfxImageEffectPropCudaStream` on the
-  // *Effect Instance*? No, the docs say it's on the *inArgs of the Render
-  // Action*. This is tricky with the C++ wrapper if it doesn't expose inArgs.
-
-  // WAIT. I see `ofxsImageEffect.h` size is 48KB.
-  // Maybe I should check if it has `getInArgs()`?
-  // But I can't check right now without wasting a step.
-
-  // Strategy:
-  // I will write the code assuming a `getCUDAStream()` helper function exists
-  // or can be implemented, possibly by accessing the raw handle if available.
-  // `getHandle()` gives the effect handle.
-  // But we need the action handle (inArgs).
-  // The `p_Args` passed to `render` might have it? `ReferArguments` usually has
-  // `args` prop set? `OFX::RenderArguments` usually has `renderWindow`, `time`,
-  // `field`.
-
-  // Let's assume I can't get it easily and just use `cudaStreamLegacy` (0) if I
-  // fail, which works but isn't optimal. BUT the user specifically wants
-  // PARITY. Metal has `_pMetalCmdQ`.
-
-  // I will implement `FadedBalancerUnifiedProcessor` with a `setCudaStream(void*)`
-  // method. In `render()`, I will attempt to retrieve the stream. How? If
-  // `p_Args` doesn't have it, I'm stuck. BUT, let's look at
-  // `lib/ofxsImageEffect.cpp`. Ah, I don't want to browse too much.
-
-  // I'll stick to a safe bet:
-  // I will implement the code as robustly as possible.
-  // I'll treat `_cudaStream` as `0` by default (default stream).
-  // This works for "Zero Copy" too, just might serialize unnecessarily if host
-  // uses streams. This is a safe fallback.
+  // OFX::ImageProcessor::process() receives the render-action GPU flags and
+  // host-owned command queue/stream from the support library. It dispatches
+  // the enabled Metal, CUDA, or OpenCL override, otherwise the CPU path.
 
   OFX::Log::print("[FadedBalancerUnified] render: Creating processor and setting up images...");
   FadedBalancerUnifiedProcessor processor(*this);
   processor.setSrcImg(srcImg.get());
   processor.setDstImg(dstImg.get());
-  processor.setRenderWindow(p_Args.renderWindow);
+  processor.setRenderWindow(effectiveRenderWindow);
   OFX::Log::print("[FadedBalancerUnified] render: Processor created, fetching parameter values...");
 
   // Fetch choice parameter values
@@ -2598,6 +2978,16 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   int blueDarkenWith, blueLightenWith;
   int copyRedSource, copyGreenSource, copyBlueSource;
   int channelRemovalMode, channelIsolation;
+  int rangeRecoveryMode, rangeRecoveryReference;
+  double recoveryDarkR, recoveryDarkG, recoveryDarkB;
+  double recoveryBrightR, recoveryBrightG, recoveryBrightB;
+
+  _rangeRecoveryMode->getValueAtTime(p_Args.time, rangeRecoveryMode);
+  _rangeRecoveryReference->getValueAtTime(p_Args.time, rangeRecoveryReference);
+  _rangeRecoveryDark->getValueAtTime(
+      p_Args.time, recoveryDarkR, recoveryDarkG, recoveryDarkB);
+  _rangeRecoveryBright->getValueAtTime(
+      p_Args.time, recoveryBrightR, recoveryBrightG, recoveryBrightB);
 
   _redDarkenWith->getValueAtTime(p_Args.time, redDarkenWith);
   _redLightenWith->getValueAtTime(p_Args.time, redLightenWith);
@@ -2614,6 +3004,16 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   // Parameters
   processor.setFilmParams(
       _fadeCorrection->getValueAtTime(p_Args.time),
+      rangeRecoveryMode,
+      rangeRecoveryReference,
+      static_cast<float>(recoveryDarkR),
+      static_cast<float>(recoveryDarkG),
+      static_cast<float>(recoveryDarkB),
+      static_cast<float>(recoveryBrightR),
+      static_cast<float>(recoveryBrightG),
+      static_cast<float>(recoveryBrightB),
+      _rangeRecoveryStrength->getValueAtTime(p_Args.time),
+      _rangeRecoveryMaxGain->getValueAtTime(p_Args.time),
       _globalOffset->getValueAtTime(p_Args.time),
       _globalShadows->getValueAtTime(p_Args.time),
       _globalMidtones->getValueAtTime(p_Args.time),
@@ -2658,13 +3058,15 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   // Set GPU render arguments - this populates _pCudaStream and _isEnabledCudaRender
   processor.setGPURenderArgs(p_Args);
 
-  OFX::Log::print("[FadedBalancerUnified] render: CUDA enabled=%d, stream=%p",
-                  p_Args.isEnabledCudaRender, p_Args.pCudaStream);
+  OFX::Log::print("[FadedBalancerUnified] render: GPU flags CUDA=%d (%p), OpenCL=%d (%p), Metal=%d (%p)",
+                  p_Args.isEnabledCudaRender, p_Args.pCudaStream,
+                  p_Args.isEnabledOpenCLRender, p_Args.pOpenCLCmdQ,
+                  p_Args.isEnabledMetalRender, p_Args.pMetalCmdQ);
   OFX::Log::print("[FadedBalancerUnified] render: All parameters fetched, setting film parameters...");
-  OFX::Log::print("[FadedBalancerUnified] render: Fade Correction: %.3f, Preset: %d", 
+  OFX::Log::print("[FadedBalancerUnified] render: Fade Correction: %.3f, Preset: %d",
                   _fadeCorrection->getValueAtTime(p_Args.time), 0);
-  
-  OFX::Log::print("[FadedBalancerUnified] render: Calling processor.process() - GPU backend will be auto-selected");
+
+  OFX::Log::print("[FadedBalancerUnified] render: Calling processor.process() - host GPU flags select Metal, CUDA, OpenCL, or CPU fallback");
   try {
     processor.process();
     OFX::Log::print("[FadedBalancerUnified] render: ========== RENDER COMPLETED SUCCESSFULLY ==========");
@@ -2679,13 +3081,257 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   }
 }
 
+FadedBalancerUnified::FrameAnalysisResult
+FadedBalancerUnified::analyzeCurrentFrame(double time) {
+  FrameAnalysisResult result;
+  result.message = "Analysis could not read the current frame";
+
+  if (!_srcClip) return result;
+  std::unique_ptr<OFX::Image> image(_srcClip->fetchImage(time));
+  if (!image) return result;
+  const OFX::BitDepthEnum depth = image->getPixelDepth();
+  if (depth != OFX::eBitDepthUByte &&
+      depth != OFX::eBitDepthUShort &&
+      depth != OFX::eBitDepthFloat) {
+    result.message = "Analysis requires byte, short, or float source pixels";
+    return result;
+  }
+  const OFX::PixelComponentEnum components = image->getPixelComponents();
+  if (components != OFX::ePixelComponentRGB &&
+      components != OFX::ePixelComponentRGBA) {
+    result.message = "Analysis requires RGB or RGBA source pixels";
+    return result;
+  }
+
+  struct AnalysisPair {
+    float target;
+    float reference;
+  };
+  std::vector<AnalysisPair> pairs[3];
+  const OfxRectI bounds = image->getBounds();
+  const int width = bounds.x2 - bounds.x1;
+  const int height = bounds.y2 - bounds.y1;
+  if (width <= 0 || height <= 0) {
+    result.message = "Analysis received an empty frame";
+    return result;
+  }
+
+  // Keep analysis interactive on UHD+ frames while sampling the whole image
+  // uniformly. The retained neutral-candidate pairs are sorted below.
+  const double totalPixels = static_cast<double>(width) * height;
+  const int step = std::max(1, static_cast<int>(
+      std::ceil(std::sqrt(totalPixels / 200000.0))));
+  const size_t reserveCount = static_cast<size_t>(totalPixels /
+      static_cast<double>(step * step));
+  for (auto &channelPairs : pairs)
+    channelPairs.reserve(reserveCount / 2);
+
+  for (int y = bounds.y1; y < bounds.y2; y += step) {
+    for (int x = bounds.x1; x < bounds.x2; x += step) {
+      const void *sourcePixel = image->getPixelAddress(x, y);
+      if (!sourcePixel) continue;
+      float pixel[4];
+      if (!readHostPixelAsFloat(sourcePixel, depth, components, pixel))
+        continue;
+      const float rgb[3] = {pixel[0], pixel[1], pixel[2]};
+      if (!std::isfinite(rgb[0]) || !std::isfinite(rgb[1]) ||
+          !std::isfinite(rgb[2])) continue;
+      if (components == OFX::ePixelComponentRGBA &&
+          (!std::isfinite(pixel[3]) || pixel[3] <= 1e-4f)) continue;
+
+      for (int target = 0; target < 3; ++target) {
+        const int peerA = target == 0 ? 1 : 0;
+        const int peerB = target == 2 ? 1 : 2;
+        const float reference = 0.5f * (rgb[peerA] + rgb[peerB]);
+        const float peerScale = std::max(0.05f, std::abs(reference));
+        // Peer agreement identifies pixels that are plausible neutral evidence
+        // for this target without assuming the target is already balanced.
+        if (std::abs(rgb[peerA] - rgb[peerB]) / peerScale > 0.10f)
+          continue;
+        pairs[target].push_back({rgb[target], reference});
+      }
+    }
+  }
+
+  struct Candidate {
+    bool valid = false;
+    int channel = -1;
+    float targetDark = 0.0f;
+    float referenceDark = 0.0f;
+    float targetBright = 1.0f;
+    float referenceBright = 1.0f;
+    double severity = 0.0;
+    size_t samples = 0;
+  } candidates[3];
+
+  auto median = [](std::vector<float> &values) -> float {
+    if (values.empty()) return 0.0f;
+    const size_t middle = values.size() / 2;
+    std::nth_element(values.begin(), values.begin() + middle, values.end());
+    return values[middle];
+  };
+
+  for (int channel = 0; channel < 3; ++channel) {
+    auto &channelPairs = pairs[channel];
+    if (channelPairs.size() < 256) continue;
+    std::sort(channelPairs.begin(), channelPairs.end(),
+              [](const AnalysisPair &a, const AnalysisPair &b) {
+                return a.reference < b.reference;
+              });
+
+    auto bandEndpoint = [&](double lowerFraction, double upperFraction,
+                            float &targetValue, float &referenceValue) {
+      const size_t begin = static_cast<size_t>(
+          lowerFraction * channelPairs.size());
+      const size_t end = std::max(begin + 1, static_cast<size_t>(
+          upperFraction * channelPairs.size()));
+      std::vector<float> targetValues;
+      std::vector<float> referenceValues;
+      targetValues.reserve(end - begin);
+      referenceValues.reserve(end - begin);
+      for (size_t i = begin; i < end && i < channelPairs.size(); ++i) {
+        targetValues.push_back(channelPairs[i].target);
+        referenceValues.push_back(channelPairs[i].reference);
+      }
+      targetValue = median(targetValues);
+      referenceValue = median(referenceValues);
+    };
+
+    Candidate &candidate = candidates[channel];
+    candidate.channel = channel;
+    candidate.samples = channelPairs.size();
+    bandEndpoint(0.10, 0.30, candidate.targetDark,
+                 candidate.referenceDark);
+    bandEndpoint(0.70, 0.90, candidate.targetBright,
+                 candidate.referenceBright);
+
+    const double targetSpan = candidate.targetBright - candidate.targetDark;
+    const double referenceSpan =
+        candidate.referenceBright - candidate.referenceDark;
+    if (!std::isfinite(targetSpan) || !std::isfinite(referenceSpan) ||
+        targetSpan <= 1e-5 || referenceSpan <= 1e-5)
+      continue;
+
+    std::vector<float> residuals;
+    residuals.reserve(channelPairs.size());
+    for (const AnalysisPair &pair : channelPairs)
+      residuals.push_back(std::abs(pair.target - pair.reference));
+    const double residual = median(residuals) /
+        std::max(0.05, referenceSpan);
+    const double offset = std::abs(
+        candidate.referenceDark - candidate.targetDark) /
+        std::max(0.05, referenceSpan);
+    const double gain = referenceSpan / targetSpan;
+    const double boundedGain = std::max(0.125, std::min(8.0, gain));
+    candidate.severity = offset + std::abs(std::log(boundedGain)) + residual;
+    candidate.valid = std::isfinite(candidate.severity);
+  }
+
+  Candidate *best = nullptr;
+  Candidate *second = nullptr;
+  for (Candidate &candidate : candidates) {
+    if (!candidate.valid) continue;
+    if (!best || candidate.severity > best->severity) {
+      second = best;
+      best = &candidate;
+    } else if (!second || candidate.severity > second->severity) {
+      second = &candidate;
+    }
+  }
+
+  if (!best) {
+    result.message = "No usable neutral evidence in the current frame";
+    return result;
+  }
+  const double secondSeverity = second ? second->severity : 0.0;
+  const double uniqueness = best->severity > 1e-9
+      ? std::max(0.0, (best->severity - secondSeverity) / best->severity)
+      : 0.0;
+  if (best->severity < 0.12 || uniqueness < 0.18) {
+    result.severity = best->severity;
+    result.confidence = uniqueness;
+    result.acceptedSamples = best->samples;
+    result.message = "No clear single-channel imbalance detected";
+    return result;
+  }
+
+  result.detected = true;
+  result.targetChannel = best->channel;
+  result.severity = best->severity;
+  result.confidence = std::max(0.0, std::min(1.0,
+      0.5 * uniqueness + 0.5 * std::min(1.0, best->severity)));
+  result.acceptedSamples = best->samples;
+  for (int channel = 0; channel < 3; ++channel) {
+    result.dark[channel] = best->referenceDark;
+    result.bright[channel] = best->referenceBright;
+  }
+  result.dark[best->channel] = best->targetDark;
+  result.bright[best->channel] = best->targetBright;
+
+  const char *channelNames[] = {"Red", "Green", "Blue"};
+  std::ostringstream status;
+  status << "Detected " << channelNames[best->channel]
+         << " imbalance - confidence "
+         << static_cast<int>(std::round(result.confidence * 100.0))
+         << "% (" << result.acceptedSamples << " samples)";
+  result.message = status.str();
+  return result;
+}
+
+void FadedBalancerUnified::applyCurrentFrameAnalysis(double time) {
+  if (_isAnalyzingFrame) return;
+  _isAnalyzingFrame = true;
+  try {
+    const FrameAnalysisResult analysis = analyzeCurrentFrame(time);
+    _analysisStatus->setValue(analysis.message);
+    if (analysis.detected) {
+      _rangeRecoveryReference->setValue(0);
+      _rangeRecoveryDark->setValue(
+          analysis.dark[0], analysis.dark[1], analysis.dark[2]);
+      _rangeRecoveryBright->setValue(
+          analysis.bright[0], analysis.bright[1], analysis.bright[2]);
+      _rangeRecoveryStrength->setValue(1.0);
+      // Resolve Auto into an explicit visible channel so the correction is
+      // deterministic and the user can inspect or override the result.
+      _rangeRecoveryMode->setValue(analysis.targetChannel + 2);
+      OFX::Log::print("[FrameAnalysis] %s", analysis.message.c_str());
+    } else {
+      _rangeRecoveryDark->setValue(0.0, 0.0, 0.0);
+      _rangeRecoveryBright->setValue(1.0, 1.0, 1.0);
+      _rangeRecoveryMode->setValue(0);
+      OFX::Log::print("[FrameAnalysis] %s; correction left Off",
+                      analysis.message.c_str());
+    }
+  } catch (const std::exception &error) {
+    _analysisStatus->setValue(std::string("Analysis failed: ") + error.what());
+    OFX::Log::error(true, "[FrameAnalysis] Failed: %s", error.what());
+  } catch (...) {
+    _analysisStatus->setValue("Analysis failed with an unknown error");
+    OFX::Log::error(true, "[FrameAnalysis] Failed with an unknown error");
+  }
+  _isAnalyzingFrame = false;
+}
+
 void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
                                      const std::string &p_ParamName) {
   OFX::Log::print("[FadedBalancerUnified] changedParam: Parameter '%s' changed at time %f, reason=%d",
                   p_ParamName.c_str(), p_Args.time, (int)p_Args.reason);
-  if (_isApplyingTemplate) {
-    OFX::Log::print("[FadedBalancerUnified] changedParam: Ignoring change during template application");
+  if (_isApplyingTemplate || _isAnalyzingFrame) {
+    OFX::Log::print("[FadedBalancerUnified] changedParam: Ignoring internal parameter update");
     return;
+  }
+
+  if (p_ParamName == "analyzeFrame") {
+    applyCurrentFrameAnalysis(p_Args.time);
+    return;
+  }
+  if (p_ParamName == "rangeRecoveryMode") {
+    int recoveryMode = 0;
+    _rangeRecoveryMode->getValue(recoveryMode);
+    if (recoveryMode == 1) {
+      applyCurrentFrameAnalysis(p_Args.time);
+      return;
+    }
   }
 
   // Handle save preset button (only if template parameters are available)
@@ -2758,6 +3404,15 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     return;
   }
 
+  if (p_ParamName == "presetTonalOnly" && _presetMode) {
+    int currentPreset = 0;
+    _presetMode->getValue(currentPreset);
+    if (currentPreset >= 2 && currentPreset <= 11) {
+      applyBuiltInPreset(currentPreset - 1, p_Args.time);
+      return;
+    }
+  }
+
   // When user adjusts any parameter, switch to Custom (index 0) but KEEP current values
   // This allows users to build on top of a preset and then save it as a new custom preset
   // Only do this if preset mode is available
@@ -2777,12 +3432,9 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
 void FadedBalancerUnified::getClipPreferences(OFX::ClipPreferencesSetter &p_Args) {
   p_Args.setOutputPremultiplication(OFX::eImageUnPreMultiplied);
 
-  // Request floating point processing for all clips (input and output)
-  // This plugin requires float precision for accurate color correction
-  p_Args.setClipBitDepth(*_srcClip, OFX::eBitDepthFloat);
-  p_Args.setClipBitDepth(*_dstClip, OFX::eBitDepthFloat);
-
-  OFX::Log::print("[FadedBalancerUnified] getClipPreferences: Requesting float bit depth for all clips");
+  // Keep the host's native clip depth. Integer restoration pipelines are
+  // converted to packed float by the GPU bridge and converted back on output.
+  OFX::Log::print("[FadedBalancerUnified] getClipPreferences: Preserving host-native clip bit depth");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2794,40 +3446,43 @@ bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
                                       double &identityTime) {
   // An effect is identity if all controls are at their default values
   // OR if there's no source image
-  
+
+  int rangeRecoveryMode = 0;
+  _rangeRecoveryMode->getValueAtTime(p_Args.time, rangeRecoveryMode);
+
   // Check if fade correction is zero (no correction)
   double fadeCorrection = _fadeCorrection->getValueAtTime(p_Args.time);
-  
+
   // Check if all LGGO parameters are at defaults
   double globalOffset = _globalOffset->getValueAtTime(p_Args.time);
   double globalShadows = _globalShadows->getValueAtTime(p_Args.time);
   double globalMidtones = _globalMidtones->getValueAtTime(p_Args.time);
   double globalHighlights = _globalHighlights->getValueAtTime(p_Args.time);
-  
+
   double redOffset = _redOffset->getValueAtTime(p_Args.time);
   double redShadows = _redShadows->getValueAtTime(p_Args.time);
   double redMidtones = _redMidtones->getValueAtTime(p_Args.time);
   double redHighlights = _redHighlights->getValueAtTime(p_Args.time);
-  
+
   double greenOffset = _greenOffset->getValueAtTime(p_Args.time);
   double greenShadows = _greenShadows->getValueAtTime(p_Args.time);
   double greenMidtones = _greenMidtones->getValueAtTime(p_Args.time);
   double greenHighlights = _greenHighlights->getValueAtTime(p_Args.time);
-  
+
   double blueOffset = _blueOffset->getValueAtTime(p_Args.time);
   double blueShadows = _blueShadows->getValueAtTime(p_Args.time);
   double blueMidtones = _blueMidtones->getValueAtTime(p_Args.time);
   double blueHighlights = _blueHighlights->getValueAtTime(p_Args.time);
-  
+
   bool preserveLuminance = _preserveLuminance->getValueAtTime(p_Args.time);
-  
+
   double redOutGreenIn = _redOutGreenIn->getValueAtTime(p_Args.time);
   double redOutBlueIn = _redOutBlueIn->getValueAtTime(p_Args.time);
   double greenOutRedIn = _greenOutRedIn->getValueAtTime(p_Args.time);
   double greenOutBlueIn = _greenOutBlueIn->getValueAtTime(p_Args.time);
   double blueOutRedIn = _blueOutRedIn->getValueAtTime(p_Args.time);
   double blueOutGreenIn = _blueOutGreenIn->getValueAtTime(p_Args.time);
-  
+
   int redDarkenWith;
   _redDarkenWith->getValueAtTime(p_Args.time, redDarkenWith);
   int redLightenWith;
@@ -2840,28 +3495,29 @@ bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
   _blueDarkenWith->getValueAtTime(p_Args.time, blueDarkenWith);
   int blueLightenWith;
   _blueLightenWith->getValueAtTime(p_Args.time, blueLightenWith);
-  
+
   double mixingShadowsStrength = _mixingShadowsStrength->getValueAtTime(p_Args.time);
   double mixingHighlightsStrength = _mixingHighlightsStrength->getValueAtTime(p_Args.time);
   double donorLuminanceAdjust = _donorLuminanceAdjust->getValueAtTime(p_Args.time);
-  
+
   int copyRedSource;
   _copyRedSource->getValueAtTime(p_Args.time, copyRedSource);
   int copyGreenSource;
   _copyGreenSource->getValueAtTime(p_Args.time, copyGreenSource);
   int copyBlueSource;
   _copyBlueSource->getValueAtTime(p_Args.time, copyBlueSource);
-  
+
   int channelRemovalMode;
   _channelRemovalMode->getValueAtTime(p_Args.time, channelRemovalMode);
   int channelIsolation;
   _channelIsolation->getValueAtTime(p_Args.time, channelIsolation);
-  
+
   bool outputToCineon = _outputToCineon->getValueAtTime(p_Args.time);
-  
+
   // Check if all parameters are at their defaults
   const double epsilon = 1e-6;
-  if (std::abs(fadeCorrection) < epsilon &&
+  if (rangeRecoveryMode == 0 &&
+      std::abs(fadeCorrection) < epsilon &&
       std::abs(globalOffset) < epsilon &&
       std::abs(globalShadows) < epsilon &&
       std::abs(globalMidtones - 1.0) < epsilon &&
@@ -2904,7 +3560,7 @@ bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
     identityTime = p_Args.time;
     return true;
   }
-  
+
   return false;
 }
 
@@ -2933,11 +3589,13 @@ void FadedBalancerUnified::endSequenceRender(
 
 void FadedBalancerUnified::purgeCaches() {
   // Called when the host wants to free up memory
-  // This is where we would deallocate any cached resources
   OFX::Log::print("[FadedBalancerUnified] purgeCaches: Purging caches");
-  
-  // If we had any GPU caches or temporary buffers, we'd deallocate them here
-  // Currently, the GPU kernels are stateless, so nothing to do
+
+#ifdef WITH_OPENCL
+  // Each in-flight cl_kernel retains its program, so dropping the cache's
+  // reference is safe even if a render finishes concurrently.
+  purgeOpenCLProgramCache();
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2946,70 +3604,63 @@ void FadedBalancerUnified::purgeCaches() {
 
 using namespace OFX;
 
-// Host detection utilities for UI adaptation
-// Helper functions to detect Phoenix/Vegas Pro for grouped, clean UI
+// Host detection utilities for conservative, plain-label UI adaptation.
 namespace {
-  // Returns true if host is Phoenix or Vegas Pro (requires grouped UI)
-  bool isPhoenixOrVegas() {
+  bool usesCompatibilityLayout() {
     OFX::ImageEffectHostDescription* hostDesc = OFX::getImageEffectHostDescription();
     if (!hostDesc) {
-      OFX::Log::print("[FadedBalancerUnified] isPhoenixOrVegas: No host description available - using flat UI");
+      OFX::Log::print("[FadedBalancerUnified] usesCompatibilityLayout: No host description available");
       return false;
     }
 
     std::string hostName = hostDesc->hostName;
-    OFX::Log::print("[FadedBalancerUnified] isPhoenixOrVegas: Host detected: '%s'", hostName.c_str());
+    OFX::Log::print("[FadedBalancerUnified] usesCompatibilityLayout: Host detected: '%s'", hostName.c_str());
 
-    bool isPhoenix = (hostName.find("Phoenix") != std::string::npos ||
-                      hostName.find("Vegas") != std::string::npos ||
-                      hostName.find("VEGAS") != std::string::npos);
+    const bool compatible =
+        hostName.find("Phoenix") != std::string::npos ||
+        hostName.find("Vegas") != std::string::npos ||
+        hostName.find("VEGAS") != std::string::npos ||
+        hostName.find("Nuke") != std::string::npos ||
+        hostName.find("NUKE") != std::string::npos ||
+        hostName.find("DIAMANT") != std::string::npos ||
+        hostName.find("Diamant") != std::string::npos ||
+        hostName.find("Dustbuster") != std::string::npos ||
+        hostName.find("DustBuster") != std::string::npos;
 
-    OFX::Log::print("[FadedBalancerUnified] isPhoenixOrVegas: Using %s UI", isPhoenix ? "grouped" : "flat");
-    return isPhoenix;
+    OFX::Log::print("[FadedBalancerUnified] usesCompatibilityLayout: Plain compatibility labels %s",
+                    compatible ? "enabled" : "disabled");
+    return compatible;
   }
 
-  // Label helper - sets clean label for Phoenix, emoji label for other hosts
+  // Label helper retained for descriptors that choose their labels directly.
   void setLabels(OFX::ParamDescriptor* param, const char* cleanLabel, const char* emojiLabel) {
-    bool useClean = isPhoenixOrVegas();
+    bool useClean = usesCompatibilityLayout();
     const char* label = useClean ? cleanLabel : emojiLabel;
     param->setLabels(label, label, label);
   }
 }
 
-class FadedBalancerCUDAFactory
-    : public PluginFactoryHelper<FadedBalancerCUDAFactory> {
+class FadedBalancerUnifiedFactory
+    : public PluginFactoryHelper<FadedBalancerUnifiedFactory> {
 public:
-  // Constructor that accepts ID and version (matching Edge Hair Removal pattern for better host compatibility)
-  FadedBalancerCUDAFactory(const std::string& id, unsigned int verMaj, unsigned int verMin)
-      : PluginFactoryHelper<FadedBalancerCUDAFactory>(id, verMaj, verMin) {}
-  
+  FadedBalancerUnifiedFactory(const std::string& id, unsigned int verMaj,
+                              unsigned int verMin)
+      : PluginFactoryHelper<FadedBalancerUnifiedFactory>(id, verMaj, verMin) {}
+
   // Default constructor for backward compatibility (uses constants)
-  FadedBalancerCUDAFactory()
-      : PluginFactoryHelper<FadedBalancerCUDAFactory>(
+  FadedBalancerUnifiedFactory()
+      : PluginFactoryHelper<FadedBalancerUnifiedFactory>(
             kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor) {}
 
   virtual void load() {
     // Initialize logging early for plugin load tracking
-    const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
-    if (logFile) {
-      OFX::Log::setFileName(logFile);
-    } else {
-      // Use TEMP directory for reliable logging on Windows
-      char tempPath[512];
-      const char* temp = getenv("TEMP");
-      if (temp) {
-        snprintf(tempPath, sizeof(tempPath), "%s\\FadedBalancerPro_Unified.log", temp);
-        OFX::Log::setFileName(tempPath);
-      } else {
-        OFX::Log::setFileName("C:\\Temp\\FadedBalancerPro_Unified.log");
-      }
-    }
+    configureLogFile();
     OFX::Log::open();
     OFX::Log::print("========================================");
     OFX::Log::print("[FadedBalancerUnified] Factory::load() - Plugin loading started");
     OFX::Log::print("[FadedBalancerUnified] Plugin ID: %s", kPluginIdentifier);
     OFX::Log::print("[FadedBalancerUnified] Version: %d.%d", kPluginVersionMajor, kPluginVersionMinor);
-    
+
     // Log host information if available
     try {
       OFX::ImageEffectHostDescription* hostDesc = OFX::getImageEffectHostDescription();
@@ -3017,22 +3668,22 @@ public:
         OFX::Log::print("[FadedBalancerUnified] Host Information:");
         OFX::Log::print("[FadedBalancerUnified]   Host Name: %s", hostDesc->hostName.c_str());
         OFX::Log::print("[FadedBalancerUnified]   Host Label: %s", hostDesc->hostLabel.c_str());
-        OFX::Log::print("[FadedBalancerUnified]   Host Version: %d.%d.%d", 
+        OFX::Log::print("[FadedBalancerUnified]   Host Version: %d.%d.%d",
                         hostDesc->versionMajor, hostDesc->versionMinor, hostDesc->versionMicro);
         if (!hostDesc->versionLabel.empty()) {
           OFX::Log::print("[FadedBalancerUnified]   Version Label: %s", hostDesc->versionLabel.c_str());
         }
-        OFX::Log::print("[FadedBalancerUnified]   OFX API Version: %d.%d", 
+        OFX::Log::print("[FadedBalancerUnified]   OFX API Version: %d.%d",
                         hostDesc->APIVersionMajor, hostDesc->APIVersionMinor);
-        OFX::Log::print("[FadedBalancerUnified]   Supports Multi-Resolution: %s", 
+        OFX::Log::print("[FadedBalancerUnified]   Supports Multi-Resolution: %s",
                         hostDesc->supportsMultiResolution ? "Yes" : "No");
-        OFX::Log::print("[FadedBalancerUnified]   Supports Tiles: %s", 
+        OFX::Log::print("[FadedBalancerUnified]   Supports Tiles: %s",
                         hostDesc->supportsTiles ? "Yes" : "No");
-        OFX::Log::print("[FadedBalancerUnified]   Supports CUDA: %s", 
+        OFX::Log::print("[FadedBalancerUnified]   Supports CUDA: %s",
                         hostDesc->supportsCudaRender ? "Yes" : "No");
-        OFX::Log::print("[FadedBalancerUnified]   Supports Metal: %s", 
+        OFX::Log::print("[FadedBalancerUnified]   Supports Metal: %s",
                         hostDesc->supportsMetalRender ? "Yes" : "No");
-        OFX::Log::print("[FadedBalancerUnified]   Supports OpenCL: %s", 
+        OFX::Log::print("[FadedBalancerUnified]   Supports OpenCL: %s",
                         hostDesc->supportsOpenCLRender ? "Yes" : "No");
       } else {
         OFX::Log::print("[FadedBalancerUnified] Host description not yet available");
@@ -3040,18 +3691,26 @@ public:
     } catch (...) {
       OFX::Log::print("[FadedBalancerUnified] Could not retrieve host information");
     }
-    
+
     OFX::Log::print("[FadedBalancerUnified] Factory::load() - Plugin loading completed");
   }
 
   virtual void unload() {
     OFX::Log::print("[FadedBalancerUnified] Factory::unload() - Plugin unloading");
+#ifdef WITH_OPENCL
+    OFX::Log::print("[FadedBalancerUnified] Factory::unload() - Purging OpenCL programs");
+    purgeOpenCLProgramCache();
+    OFX::Log::print("[FadedBalancerUnified] Factory::unload() - OpenCL programs purged");
+    releaseSelfManagedOpenCLContext();
+    OFX::Log::print("[FadedBalancerUnified] Factory::unload() - OpenCL bridge context released");
+#endif
+    OFX::Log::print("[FadedBalancerUnified] Factory::unload() - Closing log");
     OFX::Log::close();
   }
 
   virtual void describe(ImageEffectDescriptor &p_Desc) {
     OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Starting plugin description");
-    
+
     p_Desc.setLabels(kPluginName, kPluginName, kPluginName);
     p_Desc.setPluginGrouping(kPluginGrouping);
     p_Desc.setPluginDescription(kPluginDescription);
@@ -3062,11 +3721,15 @@ public:
     p_Desc.addSupportedContext(eContextGeneral);
     OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Added supported contexts (Filter, General)");
 
-    // Supported bit depths - REQUIRED for Natron
-    p_Desc.addSupportedBitDepth(eBitDepthFloat);
-    p_Desc.addSupportedBitDepth(eBitDepthUShort);
+    // The kernels operate on packed float pixels. The host-memory GPU bridge
+    // converts integer host images to/from float for restoration hosts such as
+    // DIAMANT, while float-capable hosts retain their zero-copy GPU path.
+#ifdef _WIN32
     p_Desc.addSupportedBitDepth(eBitDepthUByte);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Added supported bit depths (Float, UShort, UByte)");
+    p_Desc.addSupportedBitDepth(eBitDepthUShort);
+#endif
+    p_Desc.addSupportedBitDepth(eBitDepthFloat);
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Added supported bit depths (Byte/Short/Float on Windows; Float elsewhere)");
 
     // Plugin capabilities
     p_Desc.setSingleInstance(false);
@@ -3078,12 +3741,12 @@ public:
     p_Desc.setSupportsMultipleClipPARs(kSupportsMultipleClipPARs);
     p_Desc.setSupportsMultipleClipDepths(kSupportsMultipleClipDepths);
     p_Desc.setRenderThreadSafety(eRenderFullySafe);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Set plugin capabilities (MultiRes: %s, Tiles: %s, ThreadSafe: FullySafe)", 
+    OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Set plugin capabilities (MultiRes: %s, Tiles: %s, ThreadSafe: FullySafe)",
                     kSupportsMultiResolution ? "true" : "false", kSupportsTiles ? "true" : "false");
 
     // Advertise GPU support per OFX 1.5 specification
     OFX::PropertySet props = p_Desc.getPropertySet();
-    
+
 #ifdef WITH_CUDA
     // CUDA support (NVIDIA GPUs) - OFX 1.5 GPU Rendering Suite
     // Some hosts don't support GPU rendering props (OFX 1.4 and earlier)
@@ -3128,11 +3791,9 @@ public:
     }
 #endif
 
-    // TODO: Add OFX 1.5.1 support when updating OFX headers
-    // OFX 1.5.1 (November 2025) introduced kOfxImageEffectPropCPURenderSupported
-    // to explicitly declare CPU rendering capability. This will be added when
-    // the project upgrades to OFX 1.5.1 headers. For now, CPU support is implicit
-    // as the plugin always provides a CPU fallback.
+    // The bundled OFX headers predate kOfxImageEffectPropCPURenderSupported.
+    // CPU support therefore remains implicit through the always-available
+    // fallback until the complete SDK contract is upgraded and revalidated.
 
     OFX::Log::print("[FadedBalancerUnified] Factory::describe() - Plugin description completed");
   }
@@ -3141,25 +3802,28 @@ public:
                                  ContextEnum p_Context) {
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Starting context description");
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Context: %d", (int)p_Context);
-    
+
     // Clips
     ClipDescriptor *srcClip =
         p_Desc.defineClip(kOfxImageEffectSimpleSourceClipName);
-    srcClip->addSupportedComponent(ePixelComponentRGBA);
+    // RGB restoration hosts are converted to packed float RGBA by the
+    // host-memory bridge. RGBA float hosts retain zero-copy GPU rendering.
     srcClip->addSupportedComponent(ePixelComponentRGB);
+    srcClip->addSupportedComponent(ePixelComponentRGBA);
     srcClip->setTemporalClipAccess(false);
     srcClip->setSupportsTiles(kSupportsTiles);
     srcClip->setIsMask(false);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Source clip defined (RGBA, RGB)");
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Source clip defined (RGB/RGBA)");
 
     ClipDescriptor *dstClip = p_Desc.defineClip(kOfxImageEffectOutputClipName);
-    dstClip->addSupportedComponent(ePixelComponentRGBA);
     dstClip->addSupportedComponent(ePixelComponentRGB);
+    dstClip->addSupportedComponent(ePixelComponentRGBA);
     dstClip->setSupportsTiles(kSupportsTiles);
-    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Output clip defined (RGBA, RGB)");
+    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Output clip defined (RGB/RGBA)");
 
-    // Host-adaptive UI: Phoenix/Vegas uses simplified single-page layout
-    bool usePhoenixLayout = isPhoenixOrVegas();
+    // Host-adaptive UI: restoration/compositing hosts use plain labels and
+    // lightweight section separators. Every Pro control remains visible.
+    bool useCompatibilityLayout = usesCompatibilityLayout();
 
     OFX::PageParamDescriptor *page = nullptr;
     OFX::PageParamDescriptor *currentPage = nullptr;
@@ -3170,30 +3834,37 @@ public:
     currentPage = page;
 
     auto addToPage = [&](OFX::ParamDescriptor *param) {
+      // Request enough UI precision for the 0.001 increments used throughout
+      // the effect. Some restoration hosts still impose their own editor
+      // precision, but OFX-compliant hosts can now display portable grades
+      // such as 0.316 without rounding them to two decimal places.
+      if (OFX::BaseDoubleParamDescriptor *doubleParam =
+              dynamic_cast<OFX::BaseDoubleParamDescriptor *>(param)) {
+        doubleParam->setDigits(3);
+      }
       if (currentPage) {
         currentPage->addChild(*param);
       }
     };
 
     auto setPhoenixLabel = [&](OFX::ParamDescriptor *param, const char *label) {
-      if (usePhoenixLayout) {
+      if (useCompatibilityLayout) {
         param->setLabels(label, label, label);
       }
     };
 
-    // Helper to hide unwanted parameters in Phoenix mode
-    auto hideInPhoenix = [&](OFX::ParamDescriptor *param) {
-      if (usePhoenixLayout) {
-        param->setIsSecret(true);
-      }
-      addToPage(param); // Always add to page, even if hidden
+    // Historical builds hid several Pro controls in Phoenix. That contradicted
+    // the Pro capability contract and made grades harder to inspect across
+    // hosts, so all parameters are now exposed everywhere.
+    auto addProParam = [&](OFX::ParamDescriptor *param) {
+      addToPage(param);
     };
 
     // Helper to add section labels (only in Phoenix for visual organization)
     // Uses disabled boolean parameters as visual separators since Phoenix doesn't support string labels
     int sectionCounter = 0;
     auto addSectionLabel = [&](const char *label) {
-      if (usePhoenixLayout) {
+      if (useCompatibilityLayout) {
         std::string paramName = "sectionLabel" + std::to_string(sectionCounter++);
         OFX::BooleanParamDescriptor *param = p_Desc.defineBooleanParam(paramName);
         param->setLabels(label, label, label);
@@ -3211,6 +3882,112 @@ public:
     // Section 1: Main Controls
     addSectionLabel("--- MAIN CONTROLS ---");
 
+    // Progressive two-point channel recovery (v1.7.0). OFX RGB parameters
+    // provide host colour pickers and can be keyframed for changing shots.
+    {
+      OFX::ChoiceParamDescriptor *param =
+          p_Desc.defineChoiceParam("rangeRecoveryMode");
+      param->setLabels("🎯 Recovery Target", "🎯 Recovery Target", "Recovery Target");
+      param->setScriptName("rangeRecoveryMode");
+      setPhoenixLabel(param, "Recovery Target");
+      param->appendOption("Off");
+      param->appendOption("Auto");
+      param->appendOption("Red");
+      param->appendOption("Green");
+      param->appendOption("Blue");
+      param->setDefault(0);
+      param->setHint("Auto analyzes the current frame, resolves to the detected channel, and fills the recovery samples; Red, Green, and Blue allow manual recovery");
+      addToPage(param);
+    }
+    {
+      OFX::PushButtonParamDescriptor *param =
+          p_Desc.definePushButtonParam("analyzeFrame");
+      param->setLabels("🔬 Analyze Current Frame", "🔬 Analyze Current Frame", "Analyze Current Frame");
+      param->setScriptName("analyzeFrame");
+      setPhoenixLabel(param, "Analyze Current Frame");
+      param->setHint("Analyze the current source frame, detect one imbalanced RGB channel from the two agreeing channels, and configure progressive recovery automatically");
+      addToPage(param);
+    }
+    {
+      OFX::StringParamDescriptor *param =
+          p_Desc.defineStringParam("analysisStatus");
+      param->setLabels("Analysis Status", "Analysis Status", "Analysis Status");
+      param->setScriptName("analysisStatus");
+      setPhoenixLabel(param, "Analysis Status");
+      param->setStringType(OFX::eStringTypeLabel);
+      param->setDefault("Not analyzed");
+      param->setAnimates(false);
+      param->setEnabled(false);
+      param->setEvaluateOnChange(false);
+      addToPage(param);
+    }
+    {
+      OFX::ChoiceParamDescriptor *param =
+          p_Desc.defineChoiceParam("rangeRecoveryReference");
+      param->setLabels("🧭 Recovery Reference", "🧭 Recovery Reference", "Recovery Reference");
+      param->setScriptName("rangeRecoveryReference");
+      setPhoenixLabel(param, "Recovery Reference");
+      param->appendOption("Average Other Channels");
+      param->appendOption("Red Channel");
+      param->appendOption("Green Channel");
+      param->appendOption("Blue Channel");
+      param->setDefault(0);
+      param->setHint("OFX extension: average both surviving records or use one trusted donor channel");
+      addToPage(param);
+    }
+    {
+      OFX::RGBParamDescriptor *param =
+          p_Desc.defineRGBParam("rangeRecoveryDark");
+      param->setLabels("⚫ Step 1 Dark Neutral", "⚫ Step 1 Dark Neutral", "Dark Neutral");
+      param->setScriptName("rangeRecoveryDark");
+      setPhoenixLabel(param, "Step 1 Dark Neutral");
+      param->setDefault(0.0, 0.0, 0.0);
+      param->setRange(-16.0, -16.0, -16.0, 64.0, 64.0, 64.0);
+      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+      param->setHint("Pick first; aligns the target channel at a neutral dark point");
+      addToPage(param);
+    }
+    {
+      OFX::RGBParamDescriptor *param =
+          p_Desc.defineRGBParam("rangeRecoveryBright");
+      param->setLabels("⚪ Step 2 Bright Neutral", "⚪ Step 2 Bright Neutral", "Bright Neutral");
+      param->setScriptName("rangeRecoveryBright");
+      setPhoenixLabel(param, "Step 2 Bright Neutral");
+      param->setDefault(1.0, 1.0, 1.0);
+      param->setRange(-16.0, -16.0, -16.0, 64.0, 64.0, 64.0);
+      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+      param->setHint("Pick second; completes the black-anchored range stretch");
+      addToPage(param);
+    }
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("rangeRecoveryStrength");
+      param->setLabels("🧪 Recovery Strength", "🧪 Recovery Strength", "Recovery Strength");
+      param->setScriptName("rangeRecoveryStrength");
+      setPhoenixLabel(param, "Recovery Strength");
+      param->setDefault(1.0);
+      param->setRange(0.0, 1.0);
+      param->setDisplayRange(0.0, 1.0);
+      param->setIncrement(0.001);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      param->setHint("Blend between the original and recovered target channel");
+      addToPage(param);
+    }
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("rangeRecoveryMaxGain");
+      param->setLabels("🛡️ Recovery Max Gain", "🛡️ Recovery Max Gain", "Recovery Max Gain");
+      param->setScriptName("rangeRecoveryMaxGain");
+      setPhoenixLabel(param, "Recovery Max Gain");
+      param->setDefault(4.0);
+      param->setRange(1.0, 8.0);
+      param->setDisplayRange(1.0, 8.0);
+      param->setIncrement(0.01);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      param->setHint("Limit noise and grain amplification from a compacted channel");
+      addToPage(param);
+    }
+
     // Main controls
     {
       OFX::DoubleParamDescriptor *param =
@@ -3218,7 +3995,7 @@ public:
       param->setLabels("✨ Fade Correction", "✨ Fade Correction",
                        "✨ Fade Correction");
       param->setScriptName("fadeCorrection");
-      setPhoenixLabel(param, "Fade");
+      setPhoenixLabel(param, "Fade Correction");
       param->setHint("Restore contrast & color fade");
       param->setDefault(0.0);
       param->setRange(0.0, 1.0);
@@ -3228,7 +4005,7 @@ public:
       addToPage(param);
     }
 
-    // Global controls - HIDE IN PHOENIX (user doesn't need these)
+    // Global controls
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("globalOffset");
@@ -3242,55 +4019,52 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param); // Hide in Phoenix but show in other hosts
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("globalShadows");
-      param->setLabels("🌑 Global Shadows", "🌑 Global Shadows",
-                       "🌑 Global Shadows");
+      param->setLabels("🌑 Global Lift", "🌑 Global Lift", "🌑 Global Lift");
       param->setScriptName("globalShadows");
-      setPhoenixLabel(param, "Global Shadows");
-      param->setHint("Lift or deepen shadows");
+      setPhoenixLabel(param, "Global Lift");
+      param->setHint("Legacy additive lift; retained for grade compatibility");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("globalMidtones");
-      param->setLabels("🌓 Global Midtones", "🌓 Global Midtones",
-                       "🌓 Global Midtones");
+      param->setLabels("🌓 Global Gamma", "🌓 Global Gamma", "🌓 Global Gamma");
       param->setScriptName("globalMidtones");
-      setPhoenixLabel(param, "Global Midtones");
+      setPhoenixLabel(param, "Global Gamma");
       param->setHint("Adjust mid contrast");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("globalHighlights");
-      param->setLabels("🌕 Global Highlights", "🌕 Global Highlights",
-                       "🌕 Global Highlights");
+      param->setLabels("🌕 Global Gain", "🌕 Global Gain", "🌕 Global Gain");
       param->setScriptName("globalHighlights");
-      setPhoenixLabel(param, "Global Highlights");
+      setPhoenixLabel(param, "Global Gain");
       param->setHint("Lift or tame highlights");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
       param->setDisplayRange(0.1, 3.0);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     // ========== CHANNELS PAGE ==========
@@ -3300,7 +4074,7 @@ public:
     addSectionLabel("--- RGB CHANNELS ---");
 
     // Red channel controls
-    // Red Offset - HIDE IN PHOENIX (user doesn't use this)
+    // Red Offset
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redOffset");
       param->setLabels("🔴 Red Offset", "🔴 Red Offset", "🔴 Red Offset");
@@ -3312,15 +4086,15 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redShadows");
-      param->setLabels("🔴 Red Shadows", "🔴 Red Shadows", "🔴 Red Shadows");
+      param->setLabels("🔴 Red Lift", "🔴 Red Lift", "🔴 Red Lift");
       param->setScriptName("redShadows");
-      setPhoenixLabel(param, "Red Shadows");
-      param->setHint("Correct red in shadows");
+      setPhoenixLabel(param, "Red Lift");
+      param->setHint("Legacy additive red lift; retained for grade compatibility");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
@@ -3331,10 +4105,10 @@ public:
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("redMidtones");
-      param->setLabels("🔴 Red Midtones", "🔴 Red Midtones", "🔴 Red Midtones");
+      param->setLabels("🔴 Red Gamma", "🔴 Red Gamma", "🔴 Red Gamma");
       param->setScriptName("redMidtones");
-      setPhoenixLabel(param, "Red Midtones");
-      param->setHint("Compress / expand red mids");
+      setPhoenixLabel(param, "Red Gamma");
+      param->setHint("Signed power adjustment for the red channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3346,11 +4120,10 @@ public:
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("redHighlights");
-      param->setLabels("🔴 Red Highlights", "🔴 Red Highlights",
-                       "🔴 Red Highlights");
+      param->setLabels("🔴 Red Gain", "🔴 Red Gain", "🔴 Red Gain");
       param->setScriptName("redHighlights");
-      setPhoenixLabel(param, "Red Highlights");
-      param->setHint("Adjust red in highlights");
+      setPhoenixLabel(param, "Red Gain");
+      param->setHint("Multiply the red channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3362,7 +4135,7 @@ public:
     // Continue on Channels page - green channel
 
     // Green channel controls
-    // Green Offset - HIDE IN PHOENIX (user doesn't use this)
+    // Green Offset
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("greenOffset");
       param->setLabels("🟢 Green Offset", "🟢 Green Offset", "🟢 Green Offset");
@@ -3374,17 +4147,16 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("greenShadows");
-      param->setLabels("🟢 Green Shadows", "🟢 Green Shadows",
-                       "🟢 Green Shadows");
+      param->setLabels("🟢 Green Lift", "🟢 Green Lift", "🟢 Green Lift");
       param->setScriptName("greenShadows");
-      setPhoenixLabel(param, "Green Shadows");
-      param->setHint("Correct green in shadows");
+      setPhoenixLabel(param, "Green Lift");
+      param->setHint("Legacy additive green lift; retained for grade compatibility");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
@@ -3396,11 +4168,10 @@ public:
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("greenMidtones");
-      param->setLabels("🟢 Green Midtones", "🟢 Green Midtones",
-                       "🟢 Green Midtones");
+      param->setLabels("🟢 Green Gamma", "🟢 Green Gamma", "🟢 Green Gamma");
       param->setScriptName("greenMidtones");
-      setPhoenixLabel(param, "Green Midtones");
-      param->setHint("Adjust green mids");
+      setPhoenixLabel(param, "Green Gamma");
+      param->setHint("Signed power adjustment for the green channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3412,11 +4183,10 @@ public:
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("greenHighlights");
-      param->setLabels("🟢 Green Highlights", "🟢 Green Highlights",
-                       "🟢 Green Highlights");
+      param->setLabels("🟢 Green Gain", "🟢 Green Gain", "🟢 Green Gain");
       param->setScriptName("greenHighlights");
-      setPhoenixLabel(param, "Green Highlights");
-      param->setHint("Adjust green highlights");
+      setPhoenixLabel(param, "Green Gain");
+      param->setHint("Multiply the green channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3428,7 +4198,7 @@ public:
     // Continue on Channels page - blue channel
 
     // Blue channel controls
-    // Blue Offset - HIDE IN PHOENIX (user doesn't use this)
+    // Blue Offset
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("blueOffset");
       param->setLabels("🔵 Blue Offset", "🔵 Blue Offset", "🔵 Blue Offset");
@@ -3440,15 +4210,15 @@ public:
       param->setIncrement(0.001);
       param->setDisplayRange(-0.5, 0.5);
       param->setDoubleType(OFX::eDoubleTypeScale);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     {
       OFX::DoubleParamDescriptor *param = p_Desc.defineDoubleParam("blueShadows");
-      param->setLabels("🔵 Blue Shadows", "🔵 Blue Shadows", "🔵 Blue Shadows");
+      param->setLabels("🔵 Blue Lift", "🔵 Blue Lift", "🔵 Blue Lift");
       param->setScriptName("blueShadows");
-      setPhoenixLabel(param, "Blue Shadows");
-      param->setHint("Correct blue in shadows");
+      setPhoenixLabel(param, "Blue Lift");
+      param->setHint("Legacy additive blue lift; retained for grade compatibility");
       param->setDefault(0.0);
       param->setRange(-0.5, 0.5);
       param->setIncrement(0.001);
@@ -3460,11 +4230,10 @@ public:
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("blueMidtones");
-      param->setLabels("🔵 Blue Midtones", "🔵 Blue Midtones",
-                       "🔵 Blue Midtones");
+      param->setLabels("🔵 Blue Gamma", "🔵 Blue Gamma", "🔵 Blue Gamma");
       param->setScriptName("blueMidtones");
-      setPhoenixLabel(param, "Blue Midtones");
-      param->setHint("Adjust blue mids");
+      setPhoenixLabel(param, "Blue Gamma");
+      param->setHint("Signed power adjustment for the blue channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3476,11 +4245,10 @@ public:
     {
       OFX::DoubleParamDescriptor *param =
           p_Desc.defineDoubleParam("blueHighlights");
-      param->setLabels("🔵 Blue Highlights", "🔵 Blue Highlights",
-                       "🔵 Blue Highlights");
+      param->setLabels("🔵 Blue Gain", "🔵 Blue Gain", "🔵 Blue Gain");
       param->setScriptName("blueHighlights");
-      setPhoenixLabel(param, "Blue Highlights");
-      param->setHint("Adjust blue highlights");
+      setPhoenixLabel(param, "Blue Gain");
+      param->setHint("Multiply the blue channel");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3496,10 +4264,10 @@ public:
       param->setLabels("⚖️ Preserve Luminance", "⚖️ Preserve Luminance",
                        "⚖️ Preserve Luminance");
       param->setScriptName("preserveLuminance");
-      setPhoenixLabel(param, "Preserve Luma");
-      param->setHint("Keep overall brightness");
+      setPhoenixLabel(param, "Preserve Luminance");
+      param->setHint("Preserve Rec.709 luma across the per-channel stage only");
       param->setDefault(false);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     // ========== MIXING PAGE ==========
@@ -3515,7 +4283,7 @@ public:
       param->setLabels("🔴📈 Red from G", "🔴📈 Red from G", "🔴📈 Red from G");
       param->setScriptName("redOutGreenIn");
       setPhoenixLabel(param, "Red from G");
-      param->setHint("Boost red highlights using green");
+      param->setHint("Add green structure into red; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3529,7 +4297,7 @@ public:
       param->setLabels("🔴📈 Red from B", "🔴📈 Red from B", "🔴📈 Red from B");
       param->setScriptName("redOutBlueIn");
       setPhoenixLabel(param, "Red from B");
-      param->setHint("Boost red highlights using blue");
+      param->setHint("Add blue structure into red; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3544,7 +4312,7 @@ public:
                        "🟢📈 Green from R");
       param->setScriptName("greenOutRedIn");
       setPhoenixLabel(param, "Green from R");
-      param->setHint("Boost green highlights using red");
+      param->setHint("Add red structure into green; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3559,7 +4327,7 @@ public:
                        "🟢📈 Green from B");
       param->setScriptName("greenOutBlueIn");
       setPhoenixLabel(param, "Green from B");
-      param->setHint("Boost green highlights using blue");
+      param->setHint("Add blue structure into green; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3574,7 +4342,7 @@ public:
                        "🔵📈 Blue from R");
       param->setScriptName("blueOutRedIn");
       setPhoenixLabel(param, "Blue from R");
-      param->setHint("Boost blue highlights using red");
+      param->setHint("Add red structure into blue; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3589,7 +4357,7 @@ public:
                        "🔵📈 Blue from G");
       param->setScriptName("blueOutGreenIn");
       setPhoenixLabel(param, "Blue from G");
-      param->setHint("Boost blue highlights using green");
+      param->setHint("Add green structure into blue; tonal weights and donor scale apply");
       param->setDefault(0.0);
       param->setRange(-2.0, 2.0);
       param->setIncrement(0.001);
@@ -3605,8 +4373,8 @@ public:
       param->setLabels("🎭 Mixing Shadows", "🎭 Mixing Shadows",
                        "🎭 Mixing Shadows");
       param->setScriptName("mixingShadowsStrength");
-      setPhoenixLabel(param, "Mix Shadows");
-      param->setHint("Apply darken/lighten only in shadows");
+      setPhoenixLabel(param, "Mixing Shadows");
+      param->setHint("Weight matrix and min/max mixing toward shadows");
       param->setDefault(1.0);
       param->setRange(0.0, 1.0);
       param->setIncrement(0.001);
@@ -3621,8 +4389,8 @@ public:
       param->setLabels("🎭 Mixing Highlights", "🎭 Mixing Highlights",
                        "🎭 Mixing Highlights");
       param->setScriptName("mixingHighlightsStrength");
-      setPhoenixLabel(param, "Mix Highlights");
-      param->setHint("Apply darken/lighten only in highlights");
+      setPhoenixLabel(param, "Mixing Highlights");
+      param->setHint("Weight matrix and min/max mixing toward highlights");
       param->setDefault(1.0);
       param->setRange(0.0, 1.0);
       param->setIncrement(0.001);
@@ -3637,8 +4405,8 @@ public:
       param->setLabels("🎭 Donor Luminance", "🎭 Donor Luminance",
                        "🎭 Donor Luminance");
       param->setScriptName("donorLuminanceAdjust");
-      setPhoenixLabel(param, "Donor Luma");
-      param->setHint("Adjust brightness of donor channel before mixing");
+      setPhoenixLabel(param, "Donor Luminance");
+      param->setHint("Scale donor contributions in matrix and min/max mixing");
       param->setDefault(1.0);
       param->setRange(0.1, 3.0);
       param->setIncrement(0.001);
@@ -3648,7 +4416,7 @@ public:
     }
 
     // ========== ADVANCED PAGE ==========
-    // Darken/Lighten, Replace, Channel Removal, Cineon
+    // Darken/Lighten, Replace, Channel Removal, diagnostic preview
 
     // Channel mixing controls
     {
@@ -3801,17 +4569,17 @@ public:
       addToPage(param);
     }
 
-    // Output to Cineon - HIDE IN PHOENIX (user doesn't use this)
+    // Diagnostic log preview. The legacy parameter ID is retained for grades.
     {
       OFX::BooleanParamDescriptor *param =
           p_Desc.defineBooleanParam("outputToCineon");
-      param->setLabels("🎞️ Output to Cineon Log", "🎞️ Output to Cineon Log",
-                       "🎞️ Output to Cineon Log");
+      param->setLabels("🔎 Diagnostic Log Preview", "🔎 Diagnostic Log Preview",
+                       "Diagnostic Log Preview");
       param->setScriptName("outputToCineon");
-      setPhoenixLabel(param, "Cineon Output");
-      param->setHint("View in Cineon log space");
+      setPhoenixLabel(param, "Diagnostic Log Preview");
+      param->setHint("Monotonic display compression for inspection; not a delivery transform");
       param->setDefault(false);
-      hideInPhoenix(param);
+      addProParam(param);
     }
 
     // Channel Isolation (new in v1.6.0) - placed at end so users can preview any setting's effect
@@ -3835,10 +4603,22 @@ public:
     // Preset selection and management
 
     // Presets Section (grouped together at bottom)
+    {
+      OFX::BooleanParamDescriptor *param =
+          p_Desc.defineBooleanParam("presetTonalOnly");
+      param->setLabels("🧩 Preset Tonal Only", "🧩 Preset Tonal Only",
+                       "Preset Tonal Only");
+      param->setScriptName("presetTonalOnly");
+      setPhoenixLabel(param, "Preset Tonal Only");
+      param->setDefault(false);
+      param->setHint("Keep a built-in preset's tonal recipe without its optional Blue Darken assistance");
+      addToPage(param);
+    }
+
     // Preset selector - Includes built-in presets and custom presets
     {
       OFX::ChoiceParamDescriptor *param = p_Desc.defineChoiceParam("presetMode");
-      param->setLabels("🎨 Preset", "🎨 Preset", "🎨 Preset");
+      param->setLabels("Preset", "Preset", "Preset");
       setPhoenixLabel(param, "Preset");
       param->appendOption("Custom"); // Index 0 - Custom (user-modified settings)
       param->appendOption("None");
@@ -3908,7 +4688,7 @@ public:
       v->setLabels("Version", "Version", "Version");
       v->setScriptName("aboutVersion");
       v->setStringType(OFX::eStringTypeLabel);
-      v->setDefault("v1.6.0");
+      v->setDefault("v1.7.0");
       v->setAnimates(false);
       v->setEnabled(false);
       addToPage(v);
@@ -3933,7 +4713,7 @@ public:
       msg->setEnabled(false);
       addToPage(msg);
     }
-    
+
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - All parameters defined, context description completed");
   }
 
@@ -3958,30 +4738,18 @@ public:
 
 void OFX::Plugin::getPluginIDs(OFX::PluginFactoryArray &p_FactoryArray) {
   // Initialize logging as early as possible
-  const char* logFile = getenv("OFX_PLUGIN_LOGFILE");
-  if (logFile) {
-    OFX::Log::setFileName(logFile);
-  } else {
-    // Use TEMP directory for reliable logging on Windows
-    char tempPath[512];
-    const char* temp = getenv("TEMP");
-    if (temp) {
-      snprintf(tempPath, sizeof(tempPath), "%s\\FadedBalancerPro_Unified.log", temp);
-      OFX::Log::setFileName(tempPath);
-    } else {
-      OFX::Log::setFileName("C:\\Temp\\FadedBalancerPro_Unified.log");
-    }
-  }
+  configureLogFile();
   OFX::Log::open();
   OFX::Log::print("========================================");
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Plugin discovery started");
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Plugin ID: %s", kPluginIdentifier);
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Version: %d.%d", kPluginVersionMajor, kPluginVersionMinor);
-  
+
   // Instantiate factory with explicit ID and version (matching Edge Hair Removal pattern)
   // This ensures proper initialization order and compatibility with all hosts
-  static FadedBalancerCUDAFactory p_Factory(kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor);
+  static FadedBalancerUnifiedFactory p_Factory(
+      kPluginIdentifier, kPluginVersionMajor, kPluginVersionMinor);
   p_FactoryArray.push_back(&p_Factory);
-  
+
   OFX::Log::print("[FadedBalancerUnified] getPluginIDs() - Factory registered, plugin discovery completed");
 }

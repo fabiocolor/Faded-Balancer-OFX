@@ -1,6 +1,7 @@
-# Windows release and trust setup
+# Windows release artifacts and trust
 
-Maintainer/CI reference only. This file is not intended for end users.
+This page explains how Windows release files are produced, signed when
+configured, and verified after download.
 
 This repo now includes a GitHub Actions workflow at:
 - `.github/workflows/release-windows.yml`
@@ -10,7 +11,7 @@ By default, releases are ZIP-first (no installer EXE).
 
 ## Triggering releases
 
-- Push a tag like `v1.6.1` to build and publish a GitHub Release.
+- Push a tag like `v1.7.0` to build and publish a GitHub Release.
 - Or run the workflow manually from **Actions -> Windows Release**.
 - For manual runs, set `include_installer=true` if you want an installer EXE.
 - For tag pushes, set repo variable `RELEASE_INCLUDE_INSTALLER=true` to include installer EXEs.
@@ -83,7 +84,7 @@ And also:
 Check Authenticode signature (if using signed EXE inside installer ZIP):
 
 ```powershell
-Get-AuthenticodeSignature .\FadedBalancerPro-1.6.0-win64.exe | Format-List *
+Get-AuthenticodeSignature .\FadedBalancerPro-1.7.0-win64.exe | Format-List *
 ```
 
 Check hash:
