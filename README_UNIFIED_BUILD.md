@@ -69,6 +69,10 @@ cmake --build build_unified --parallel
 
 The parameter ABI structure is intentionally declared next to each backend boundary. The validation suite checks that field order remains identical across CPU/host, CUDA, Metal, and OpenCL implementations.
 
+`include/` and `lib/` hold the OpenFX SDK headers and support sources. The standalone CPU/CUDA/Metal/OpenCL plug-ins and the shared `FadedBalancerParams.h` header were retired in v1.7 and are not part of the build.
+
+The tagged DCTL v1.7 source is the Lite/reference implementation for shared names, parameter IDs, presets and manual processing semantics; this OFX (Pro) keeps that contract and adds its own analysis and workflow features. Target hosts are Resolve, Nuke, Phoenix, DIAMANT and other OFX hosts.
+
 ## Bundle identity
 
 - Plug-in ID: `com.fabiocolor.FadedBalancer`
@@ -90,6 +94,16 @@ Run the portable parity suite:
 ```bash
 python3 tests/test_v170_pipeline.py
 ```
+
+Syntax checks for each backend:
+
+```bash
+clang++ -std=c++17 -fsyntax-only -Iinclude -Isrc src/FadedBalancerPro_Unified.cpp
+clang++ -std=c++17 -fsyntax-only -x objective-c++ -DWITH_METAL=1 -Iinclude -Isrc src/FadedBalancerPro_Unified.cpp
+clang -x cl -cl-std=CL1.2 -fsyntax-only src/FadedBalancerOpenCL.cl
+```
+
+Production builds: `./build_unified_macos.sh --clean` (macOS) or `.\build_unified.ps1` (Windows). The macOS release bundle must contain both arm64 and x86_64 slices, and the default Resolve-tested bundle carries neither `Info.plist` nor `PkgInfo`. Host validation records the host, OS, architecture and backend, the source fixture, a non-identity result and clean log evidence.
 
 Then build the target bundle and test it inside the intended OFX host. A release should not claim CUDA or OpenCL execution merely because their kernels pass syntax checks.
 
