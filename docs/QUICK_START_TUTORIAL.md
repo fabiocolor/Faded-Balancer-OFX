@@ -38,7 +38,12 @@ The plugin also works in other hosts such as Natron and Nuke.
 
 ---
 
-## 3. Let Pro analyze the current frame
+## 3. Balance a faded shot
+
+On faded footage, open the **Balance** page, keep **Analyse from: Auto** and press **Balance**. The plug-in solves the shot together with its reel and fills the white and black point and the tone balance with editable values; the status line says which level was used. For a whole reel, balance shot by shot as described in [Balancing a faded reel](WORKFLOWS.md#workflow-6-balancing-a-faded-reel). To fix individual colours afterwards, use **Reference matching** (for example a box over a face with a built-in skin tone).
+
+## 3b. Let Pro analyze the current frame (single-channel recovery)
+
 
 For footage with a suspected single-channel imbalance, park on a representative frame and click **Analyze Current Frame**. A successful analysis visibly resolves Recovery Target to Red, Green, or Blue and fills editable dark/bright recovery samples. If the evidence is ambiguous, recovery stays Off.
 

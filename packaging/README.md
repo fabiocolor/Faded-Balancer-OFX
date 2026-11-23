@@ -23,14 +23,14 @@ From repository root:
 ./packaging/macos/create_combined_pkg.sh [version]
 ```
 
-- `version` is optional; default is `1.7.0`.
-- Output: `packaging/macos/output/FadedBalancerPro-1.7.0-mac.pkg` (wrapped into `FadedBalancerPro-1.7.0-macos.zip` for public release assets).
+- `version` is optional; default is `1.9.0`.
+- Output: `packaging/macos/output/FadedBalancerPro-1.9.0-mac.pkg` (wrapped into `FadedBalancerPro-1.9.0-macos.zip` for public release assets).
 
 ### Windows (one .exe: Install or Uninstall)
 
 1. Build the plugin: `.\build_unified.ps1` (from repo root).
 2. Compile `packaging\windows\FadedBalancerPro.iss` with Inno Setup (or `iscc packaging\windows\FadedBalancerPro.iss`).
-3. Output: `FadedBalancerPro-1.7.0-win64.exe` (wrapped into `FadedBalancerPro-1.7.0-win64.zip` for public release assets).
+3. Output: `FadedBalancerPro-1.9.0-win64.exe` (wrapped into `FadedBalancerPro-1.9.0-win64.zip` for public release assets).
 
 Update `MyAppVersion` in the `.iss` when releasing a new version.
 

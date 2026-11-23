@@ -45,3 +45,23 @@ The unified plugin uses the same processing pipeline across macOS, Windows, and 
 - [Preset Guide](PRESET_GUIDE.md)
 - [Parameter Reference](PARAMETER_REFERENCE.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
+
+## Workflow 6: Balancing a faded reel
+
+A print fades as a whole, so each shot's balance is solved together with the reel it belongs to. Balancing shot by shot gives every shot its own correction while the reel keeps them consistent.
+
+**DaVinci Resolve (each timeline shot is its own clip)**
+1. Run scene cut detection so each shot is a separate timeline clip.
+2. Apply Faded Balancer Pro to the first shot, keep **Analyse from: Auto** and a **Reel** name (default "Reel 1"), park on the shot's first frame and press **Balance**.
+3. Copy the node to the following shots and press **Balance** on each, in timeline order. The first three shots use their own solve; from the fourth on, the status reads **Reel + shot balance** (or **Reel balance used** for a shot that is the odd one out).
+4. Re-balance the first three shots at the end if you want them to use the reel too.
+
+**Natron and Nuke (the whole reel is one clip)**
+- One instance per shot (or per shot range), parked inside the shot, **Analyse from: Auto**, **Balance**. The status reads **Clip + shot balance**: the shot is solved together with 96 frames of the whole clip. An odd-one-out shot takes the clip balance alone.
+- For one quick balance of the whole reel, choose **Analyse from: Whole reel/clip** instead. On the reference trailer this scored about 1 worse in the shadows than shot by shot, and slightly better in the highlights.
+
+**In every host**
+- Neutral picks are shot-specific: a shot with picks keeps its own solve.
+- Keep one **Reel** name per film reel, and use a new name (or **Clear reel memory** on the Expert page) for a different reel.
+- See [Validation](VALIDATION.md) for the measured results.
+

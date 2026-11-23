@@ -27,6 +27,13 @@ set(PLUGIN_IDENTIFIER_OVERRIDE "" CACHE STRING
   "Test-only OFX identifier override used to avoid collisions with an installed production bundle")
 set(PLUGIN_NAME_OVERRIDE "" CACHE STRING
   "Test-only OFX display-name override used to distinguish an isolated host test bundle")
+set(PLUGIN_BUNDLE_NAME_OVERRIDE "" CACHE STRING
+  "Test-only bundle/binary base name (e.g. FadedBalancerProTest) so a test bundle can sit next to an installed release bundle")
+if(PLUGIN_BUNDLE_NAME_OVERRIDE)
+  set(PLUGIN_BASE_NAME "${PLUGIN_BUNDLE_NAME_OVERRIDE}")
+else()
+  set(PLUGIN_BASE_NAME "FadedBalancerPro")
+endif()
 if(ENABLE_LOGGING_BY_DEFAULT)
   add_definitions(-DENABLE_LOGGING_BY_DEFAULT=1)
   message(STATUS "Logging: ENABLED by default (development mode)")
@@ -86,6 +93,7 @@ endif()
 message(STATUS "  CPU fallback: ALWAYS AVAILABLE")
 
 add_library(FadedBalancerPro MODULE
+  src/FadedBalancerReferenceStill.cpp
   ${SOURCE_FILE}
   lib/ofxsCore.cpp
   lib/ofxsImageEffect.cpp
@@ -125,6 +133,41 @@ if(OpenCL_FOUND)
   target_compile_definitions(FadedBalancerPro PRIVATE CL_TARGET_OPENCL_VERSION=120)
 endif()
 
+# Standalone OpenCL resource, with the shared CPU/CUDA/Metal match math inlined.
+set(MATCH_SOURCE "${CMAKE_SOURCE_DIR}/src/FadedBalancerMatch.inc")
+set(CL_SOURCE "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MATCH_SOURCE}" "${CL_SOURCE}")
+file(READ "${MATCH_SOURCE}" MATCH_MATH)
+file(READ "${CL_SOURCE}" CL_PROGRAM)
+# NVIDIA's OpenCL compiler rejects variadic macros, so the generated program
+# carries the shared math without the FB_MATCH_CODE(...) wrapper.
+string(REPLACE "FB_MATCH_CODE(" "" MATCH_MATH "${MATCH_MATH}")
+string(REGEX REPLACE "\\)[ \t\r\n]*$" "\n" MATCH_MATH "${MATCH_MATH}")
+string(REPLACE "#define FB_MATCH_CODE(...) __VA_ARGS__" "" CL_PROGRAM "${CL_PROGRAM}")
+string(REPLACE "#undef FB_MATCH_CODE" "" CL_PROGRAM "${CL_PROGRAM}")
+string(REPLACE "#include \"FadedBalancerMatch.inc\"" "${MATCH_MATH}" CL_PROGRAM "${CL_PROGRAM}")
+set(CL_RESOURCE "${CMAKE_BINARY_DIR}/FadedBalancerOpenCL.cl")
+file(WRITE "${CL_RESOURCE}" "${CL_PROGRAM}")
+set_property(TARGET FadedBalancerPro APPEND PROPERTY LINK_DEPENDS "${CL_SOURCE}" "${MATCH_SOURCE}")
+
+find_package(OpenGL QUIET)
+if(OpenGL_FOUND)
+  target_link_libraries(FadedBalancerPro PRIVATE OpenGL::GL)
+  target_compile_definitions(FadedBalancerPro PRIVATE FB_PICKER_GL=1)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(test_reference_match tests/test_reference_match.cpp)
+  target_include_directories(test_reference_match PRIVATE src include)
+  add_test(NAME reference_match COMMAND test_reference_match)
+  add_executable(test_reel_memory tests/test_reel_memory.cpp)
+  target_include_directories(test_reel_memory PRIVATE src include)
+  find_package(Threads REQUIRED)
+  target_link_libraries(test_reel_memory PRIVATE Threads::Threads)
+  add_test(NAME reel_memory COMMAND test_reel_memory)
+endif()
+
 if(BUILD_GPU_TESTS)
   if(NOT CUDAToolkit_FOUND OR NOT OpenCL_FOUND)
     message(FATAL_ERROR "BUILD_GPU_TESTS requires both CUDA and OpenCL")
@@ -138,7 +181,7 @@ if(BUILD_GPU_TESTS)
   set_target_properties(test_gpu_backends PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
   enable_testing()
   add_test(NAME gpu_backends
-    COMMAND test_gpu_backends "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl")
+    COMMAND test_gpu_backends "${CL_RESOURCE}")
 endif()
 
 # Reduce symbol visibility by default
@@ -150,8 +193,8 @@ endif()
 
 # Platform-specific bundle output
 if(APPLE)
-  set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
-  set(PLUGIN_BINARY_NAME "FadedBalancerPro.ofx")
+  set(BUNDLE_NAME "${PLUGIN_BASE_NAME}.ofx.bundle")
+  set(PLUGIN_BINARY_NAME "${PLUGIN_BASE_NAME}.ofx")
 
   set(BUNDLE_ROOT "${CMAKE_BINARY_DIR}/${BUNDLE_NAME}")
   set(BUNDLE_MACOS_DIR "${BUNDLE_ROOT}/Contents/MacOS")
@@ -178,7 +221,7 @@ if(APPLE)
     set(BUNDLE_RESOURCES_DIR "${BUNDLE_ROOT}/Contents/Resources")
     add_custom_command(TARGET FadedBalancerPro POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory "${BUNDLE_RESOURCES_DIR}"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl" "${BUNDLE_RESOURCES_DIR}/FadedBalancerOpenCL.cl"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CL_RESOURCE}" "${BUNDLE_RESOURCES_DIR}/FadedBalancerOpenCL.cl"
       VERBATIM)
   endif()
 
@@ -188,10 +231,10 @@ if(APPLE)
 
   if(ENABLE_MACOS_INFO_PLIST)
     set(PLUGIN_NAME "FadedBalancerPro")
-    set(PLUGIN_EXE "FadedBalancerPro.ofx")
+    set(PLUGIN_EXE "${PLUGIN_BASE_NAME}.ofx")
     set(BUNDLE_IDENTIFIER "com.fabiocolor.FadedBalancer")
     set(BUNDLE_SIGNATURE "????")
-    set(PLUGIN_VERSION "1.7.0")
+    set(PLUGIN_VERSION "1.9.0")
 
     configure_file(
       "${CMAKE_SOURCE_DIR}/Info.plist.in"
@@ -208,8 +251,8 @@ if(APPLE)
     VERBATIM)
 
 elseif(WIN32)
-  set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
-  set(PLUGIN_BINARY_NAME "FadedBalancerPro.ofx")
+  set(BUNDLE_NAME "${PLUGIN_BASE_NAME}.ofx.bundle")
+  set(PLUGIN_BINARY_NAME "${PLUGIN_BASE_NAME}.ofx")
 
   set(BUNDLE_ROOT "${CMAKE_BINARY_DIR}/${BUNDLE_NAME}")
   set(BUNDLE_WIN64_DIR "${BUNDLE_ROOT}/Contents/Win64")
@@ -229,7 +272,7 @@ elseif(WIN32)
   # Copy OpenCL kernel if available
   if(OpenCL_FOUND)
     add_custom_command(TARGET FadedBalancerPro POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl" "${BUNDLE_WIN64_DIR}/FadedBalancerOpenCL.cl"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CL_RESOURCE}" "${BUNDLE_WIN64_DIR}/FadedBalancerOpenCL.cl"
       VERBATIM)
   endif()
 
@@ -238,8 +281,8 @@ elseif(WIN32)
 
 elseif(UNIX AND NOT APPLE)
   # Linux bundle structure
-  set(BUNDLE_NAME "FadedBalancerPro.ofx.bundle")
-  set(PLUGIN_BINARY_NAME "FadedBalancerPro.ofx")
+  set(BUNDLE_NAME "${PLUGIN_BASE_NAME}.ofx.bundle")
+  set(PLUGIN_BINARY_NAME "${PLUGIN_BASE_NAME}.ofx")
 
   set(BUNDLE_ROOT "${CMAKE_BINARY_DIR}/${BUNDLE_NAME}")
   set(BUNDLE_LINUX_DIR "${BUNDLE_ROOT}/Contents/Linux-x86-64")
@@ -253,7 +296,7 @@ elseif(UNIX AND NOT APPLE)
   # Copy OpenCL kernel if available
   if(OpenCL_FOUND)
     add_custom_command(TARGET FadedBalancerPro POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/src/FadedBalancerOpenCL.cl" "${BUNDLE_LINUX_DIR}/FadedBalancerOpenCL.cl"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CL_RESOURCE}" "${BUNDLE_LINUX_DIR}/FadedBalancerOpenCL.cl"
       VERBATIM)
   endif()
 
