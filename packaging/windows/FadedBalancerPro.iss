@@ -4,7 +4,7 @@
 
 #define MyAppName "FadedBalancer Pro"
 #ifndef MyAppVersion
-#define MyAppVersion "1.7.0"
+#define MyAppVersion "1.9.0"
 #endif
 #define MyAppPublisher "fabiocolor"
 #define MyAppURL "https://github.com/fabiocolor/Faded-Balancer-OFX"

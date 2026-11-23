@@ -6,6 +6,16 @@
 static const char *kernelSourceMetal = R"METAL(
 #include <metal_stdlib>
 using namespace metal;
+#define FB_INLINE inline
+#define FB_ADDRESS constant
+#define FB_EXP exp
+#define FB_LOG log
+#define FB_SQRT sqrt
+)METAL"
+#define FB_MATCH_CODE(...) #__VA_ARGS__
+#include "FadedBalancerMatch.inc"
+#undef FB_MATCH_CODE
+R"METAL(
 
 struct FadedBalancerParams {
     int rangeRecoveryMode;
@@ -30,6 +40,23 @@ struct FadedBalancerParams {
     float mixingShadowsStrength, mixingHighlightsStrength, donorLuminanceAdjust;
     int outputToCineon;
     float gain;
+    // v1.8 Optical-Density Auto-Unfade, Guardrails & Diagnostics
+    int workflowMode;
+    int exactSourceLuma;
+    float autoUnfadeStrength;
+    float castNeutrality;
+    float dyeRecoveryAmount;
+    float shadowNoiseGuard;
+    float densityBaseR, densityBaseG, densityBaseB;
+    float densityGainR, densityGainG, densityGainB;
+    float densityGammaR, densityGammaG, densityGammaB;
+    float densityAnchorR, densityAnchorG, densityAnchorB;
+    float densityCrosstalk;
+    float dyeHealthR, dyeHealthG, dyeHealthB;
+    float splitWipePos;
+  NeutralEndpoints balance;
+  ToneBalance tone;
+  ReferenceMatch reference;
 };
 
 float safeSignedPow(float value, float exponent) {
@@ -38,6 +65,167 @@ float safeSignedPow(float value, float exponent) {
     float magnitude = pow(abs(value), exponent);
     if (!isfinite(magnitude)) return value;
     return value < 0.0f ? -magnitude : magnitude;
+}
+
+float intensityToDensity(float value) {
+    const float eps = 1e-4f;
+    const float invLn10 = 0.4342944819f;
+    if (!isfinite(value)) return 0.0f;
+    if (value > eps) return -log10(value);
+    return 4.0f - (value - eps) * (invLn10 / eps);
+}
+
+float densityToIntensity(float density) {
+    const float eps = 1e-4f;
+    const float ln10 = 2.302585093f;
+    if (!isfinite(density)) return 0.0f;
+    if (density < 4.0f) {
+        float val = pow(10.0f, -density);
+        return isfinite(val) ? val : 0.0f;
+    }
+    return eps - (density - 4.0f) * (eps * ln10);
+}
+
+float smoothstep01(float edge0, float edge1, float x) {
+    float span = edge1 - edge0;
+    if (span <= 1e-7f) return x >= edge1 ? 1.0f : 0.0f;
+    float t = clamp((x - edge0) / span, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+
+// Midtone curvature on normalized density (mirrors fbdensity::densityCurve):
+// Schlick bias, endpoints fixed, linear extension outside [0, 1].
+float densityCurve(float u, float gamma) {
+  if (!isfinite(u)) return u;
+  float gm = min(max(gamma, 0.4f), 2.5f);
+  if (abs(gm - 1.0f) <= 1e-6f) return u;
+  float k1 = pow(2.0f, gm) - 1.0f;
+  float k = k1 - 1.0f;
+  if (u < 0.0f) return u / k1;
+  if (u > 1.0f) return 1.0f + (u - 1.0f) * k1;
+  return u / (k * (1.0f - u) + 1.0f);
+}
+
+float effectiveDensityGain(float solvedGain, float dyeRecoveryAmount,
+                           float shadowNoiseGuard, int workflowMode) {
+    float g = isfinite(solvedGain) ? max(0.25f, solvedGain) : 1.0f;
+    float rec = clamp(dyeRecoveryAmount, 0.0f, 1.5f);
+    float scaled = 1.0f + (g - 1.0f) * rec;
+    float guard = clamp(shadowNoiseGuard, 0.0f, 1.0f);
+    float maxCap = 6.0f - 3.8f * guard;
+    if (workflowMode == 1) maxCap = min(maxCap, 2.2f);
+    return clamp(scaled, 0.25f, maxCap);
+}
+
+float3 applyDensityUnfade(float3 rgb, constant FadedBalancerParams &params) {
+    if (params.workflowMode == 2) return rgb;
+    if (!isfinite(params.autoUnfadeStrength)) return rgb;
+    float strength = clamp(params.autoUnfadeStrength, 0.0f, 1.0f);
+    if (strength <= 1e-6f) return rgb;
+
+    bool isIdentityDensity =
+        abs(params.densityBaseR) <= 1e-6f &&
+        abs(params.densityBaseG) <= 1e-6f &&
+        abs(params.densityBaseB) <= 1e-6f &&
+        abs(params.densityGainR - 1.0f) <= 1e-6f &&
+        abs(params.densityGainG - 1.0f) <= 1e-6f &&
+        abs(params.densityGainB - 1.0f) <= 1e-6f &&
+        abs(params.densityGammaR - 1.0f) <= 1e-6f &&
+        abs(params.densityGammaG - 1.0f) <= 1e-6f &&
+        abs(params.densityGammaB - 1.0f) <= 1e-6f &&
+        abs(params.densityCrosstalk) <= 1e-6f;
+    // The tone balance curve (Auto Balance default) replaces the legacy curve.
+    const int toneOn = params.tone.on != 0;
+    if (isIdentityDensity && !toneOn) return rgb;
+
+    float neutrality = clamp(params.castNeutrality, 0.0f, 1.0f);
+    float rec = clamp(params.dyeRecoveryAmount, 0.0f, 1.5f);
+    float guard = clamp(params.shadowNoiseGuard, 0.0f, 1.0f);
+
+    float tR, tG, tB;
+    if (toneOn) {
+      MatchPixel td = applyToneBalance(&params.tone, intensityToDensity(rgb.r),
+          intensityToDensity(rgb.g), intensityToDensity(rgb.b));
+      tR = densityToIntensity(td.r);
+      tG = densityToIntensity(td.g);
+      tB = densityToIntensity(td.b);
+    } else {
+      float3 d = float3(intensityToDensity(rgb.r),
+                        intensityToDensity(rgb.g),
+                        intensityToDensity(rgb.b));
+
+      float3 d1 = float3(d.r - params.densityBaseR,
+                         d.g - params.densityBaseG,
+                         d.b - params.densityBaseB);
+
+      float k = clamp(params.densityCrosstalk, 0.0f, 1.0f) *
+                min(rec, 1.25f) * 0.12f;
+      float3 d2 = d1;
+      if (k > 1e-6f) {
+          d2.r = (d1.r - k * (0.30f * d1.g + 0.05f * d1.b)) / (1.0f - k * 0.35f);
+          d2.g = (d1.g - k * (0.45f * d1.r + 0.25f * d1.b)) / (1.0f - k * 0.70f);
+          d2.b = (d1.b - k * (0.10f * d1.r + 0.65f * d1.g)) / (1.0f - k * 0.75f);
+      }
+
+      float gR = effectiveDensityGain(params.densityGainR, rec, guard, params.workflowMode);
+      float gG = effectiveDensityGain(params.densityGainG, rec, guard, params.workflowMode);
+      float gB = effectiveDensityGain(params.densityGainB, rec, guard, params.workflowMode);
+      if (params.workflowMode == 1) {
+          gB = min(gB, 1.85f);
+      }
+
+      // Fixed curve span: kCurveSpan in FadedBalancerDensitySolver.h.
+      const float curveSpan = 1.0f;
+      float gmR = min(max(params.densityGammaR, 0.4f), 2.5f);
+      float gmG = min(max(params.densityGammaG, 0.4f), 2.5f);
+      float gmB = min(max(params.densityGammaB, 0.4f), 2.5f);
+      float d3R = params.densityAnchorR + curveSpan * densityCurve((d2.r - params.densityAnchorR) * gR / curveSpan, gmR);
+      float d3G = params.densityAnchorG + curveSpan * densityCurve((d2.g - params.densityAnchorG) * gG / curveSpan, gmG);
+      float d3B = params.densityAnchorB + curveSpan * densityCurve((d2.b - params.densityAnchorB) * gB / curveSpan, gmB);
+
+      tR = densityToIntensity(d3R);
+      tG = densityToIntensity(d3G);
+      tB = densityToIntensity(d3B);
+    }
+
+    float origLuma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+
+    // Pre-Balance for ML: protect reliable surviving Red-Green separation from sign flip
+    if (params.workflowMode == 1) {
+        float rgSrc = rgb.r - rgb.g;
+        float rgOut = tR - tG;
+        float litWeight = smoothstep01(0.06f, 0.20f, origLuma);
+        if (litWeight > 0.0f && abs(rgSrc) > 0.04f && (rgSrc * rgOut < 0.0f)) {
+            float deltaRG = -0.5f * rgOut * litWeight;
+            tR += 0.5f * deltaRG;
+            tG -= 0.5f * deltaRG;
+        }
+    }
+
+    // Shadow & noise guard: near black, pull the corrected colour toward its
+    // own luminance so faded-channel grain and leftover veils vanish.
+    float floorThreshold = 0.015f + 0.105f * guard;
+    float shadowWeight = smoothstep01(0.0f, floorThreshold, max(0.0f, origLuma));
+    float desat = min(1.0f, 2.0f * guard) * (1.0f - shadowWeight);
+    if (desat > 0.0f) {
+        float tY = tR * 0.2126f + tG * 0.7152f + tB * 0.0722f;
+        tR += (tY - tR) * desat;
+        tG += (tY - tG) * desat;
+        tB += (tY - tB) * desat;
+    }
+
+  if (neutrality < 1.0f) {
+    float shiftY = .2126f*tR + .7152f*tG + .0722f*tB - origLuma;
+    tR += (1.0f-neutrality) * (rgb.r + shiftY - tR);
+    tG += (1.0f-neutrality) * (rgb.g + shiftY - tG);
+    tB += (1.0f-neutrality) * (rgb.b + shiftY - tB);
+  }
+    float3 result = float3(rgb.r + (tR - rgb.r) * strength,
+                           rgb.g + (tG - rgb.g) * strength,
+                           rgb.b + (tB - rgb.b) * strength);
+    if (!all(isfinite(result))) return rgb;
+    return result;
 }
 
 float recoveryChannelValue(float3 value, int channel) {
@@ -217,6 +405,14 @@ float3 applyReplacement(float3 rgb, constant FadedBalancerParams &params) {
     return result;
 }
 
+float3 applyExactSourceLuma(float3 rgb, float origLuma, int exactSourceLuma) {
+    if (exactSourceLuma == 0) return rgb;
+    float curLuma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float deltaY = origLuma - curLuma;
+    if (!isfinite(deltaY)) return rgb;
+    return rgb + float3(deltaY);
+}
+
 float diagnosticLogPreview(float value) {
     if (isnan(value) || value <= 0.0f) return 0.0f;
     if (isinf(value)) return 1.0f;
@@ -232,9 +428,15 @@ kernel void FadedBalancerKernel(
     uint2 id [[thread_position_in_grid]]) {
     if (id.x >= uint(width) || id.y >= uint(height)) return;
     int index = (int(id.y) * width + int(id.x)) * 4;
-    float3 rgb = float3(input[index], input[index + 1], input[index + 2]);
+    float3 origRgb = float3(input[index], input[index + 1], input[index + 2]);
     float alpha = input[index + 3];
+    float origLuma = dot(origRgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float3 rgb = origRgb;
 
+    rgb = applyDensityUnfade(rgb, params);
+    MatchPixel balanced = applyNeutralEndpoints(&params.balance, rgb.r, rgb.g, rgb.b);
+    rgb = float3(balanced.r, balanced.g, balanced.b);
+    float3 matchKey = rgb;
     rgb = applyRangeRecovery(rgb, params);
     rgb = applyLGGO(rgb, float3(params.globalOffset),
         float3(params.globalShadows), float3(params.globalMidtones),
@@ -258,9 +460,62 @@ kernel void FadedBalancerKernel(
     if (params.channelRemovalMode == 1 || params.channelRemovalMode == 4) rgb.r = 0.0f;
     if (params.channelRemovalMode == 2 || params.channelRemovalMode == 4) rgb.g = 0.0f;
     if (params.channelRemovalMode == 3 || params.channelRemovalMode == 4) rgb.b = 0.0f;
+    rgb = applyExactSourceLuma(rgb, origLuma, params.exactSourceLuma);
+  MatchPixel matched = applyReferenceMatch(&params.reference, origRgb.r, origRgb.b, origLuma, matchKey.r, matchKey.g, matchKey.b, rgb.r, rgb.g, rgb.b);
+  rgb = float3(matched.r, matched.g, matched.b);
     if (params.channelIsolation == 1) rgb = float3(rgb.r);
     else if (params.channelIsolation == 2) rgb = float3(rgb.g);
     else if (params.channelIsolation == 3) rgb = float3(rgb.b);
+    else if (params.channelIsolation == 4) {
+        float pos = clamp(params.splitWipePos, 0.0f, 1.0f);
+        int splitX = int(pos * float(width));
+        int px = int(id.x);
+        if (abs(px - splitX) <= 1) rgb = float3(0.85f);
+        else rgb = (px < splitX) ? origRgb : rgb;
+    } else if (params.channelIsolation == 5 || params.channelIsolation == 7) {
+        float lumaRel = smoothstep01(0.01f, 0.14f, max(0.0f, origLuma));
+        float maxChan = max(origRgb.r, max(origRgb.g, origRgb.b));
+        float clipRel = 1.0f - smoothstep01(0.95f, 1.05f, maxChan);
+        float minHealth = clamp(
+            min(params.dyeHealthR, min(params.dyeHealthG, params.dyeHealthB)),
+            0.0f, 1.0f);
+        float rec = clamp(params.dyeRecoveryAmount, 0.0f, 1.5f);
+        float guard = clamp(params.shadowNoiseGuard, 0.0f, 1.0f);
+        float gR = effectiveDensityGain(params.densityGainR, rec, guard, params.workflowMode);
+        float gG = effectiveDensityGain(params.densityGainG, rec, guard, params.workflowMode);
+        float gB = effectiveDensityGain(params.densityGainB, rec, guard, params.workflowMode);
+        float maxEffGain = max(gR, max(gG, gB));
+        float gainRel = clamp(1.0f / max(1.0f, 0.5f * (maxEffGain + 1.0f)), 0.15f, 1.0f);
+        float rgSpread = abs(origRgb.r - origRgb.g) / max(0.08f, abs(origLuma));
+        float evidence = clamp(
+            lumaRel * clipRel * (0.55f * minHealth + 0.45f * gainRel) *
+            (0.75f + 0.25f * min(1.0f, rgSpread * 2.5f)),
+            0.0f, 1.0f);
+        if (params.channelIsolation == 7) {
+            rgb = float3(evidence);
+        } else {
+            float3 heat;
+            if (lumaRel < 0.25f) {
+                heat = float3(0.12f, 0.24f, 0.65f);
+            } else if (clipRel < 0.25f) {
+                heat = float3(0.95f, 0.25f, 0.85f);
+            } else if (evidence < 0.40f) {
+                float t = evidence / 0.40f;
+                heat = float3(0.88f, 0.18f + 0.50f * t, 0.18f - 0.04f * t);
+            } else if (evidence < 0.72f) {
+                float t = (evidence - 0.40f) / 0.32f;
+                heat = float3(0.92f - 0.78f * t, 0.68f + 0.10f * t, 0.14f + 0.34f * t);
+            } else {
+                heat = float3(0.14f, 0.78f, 0.48f);
+            }
+            float baseLuma = clamp(origLuma, 0.0f, 1.0f);
+            rgb = float3(baseLuma) * 0.35f + heat * 0.65f;
+        }
+    } else if (params.channelIsolation == 6) {
+        float curLuma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 dChroma = (rgb - float3(curLuma)) - (origRgb - float3(origLuma));
+        rgb = float3(0.5f) + dChroma * 5.0f;
+    }
     if (params.outputToCineon != 0) {
         rgb = float3(diagnosticLogPreview(rgb.r),
                      diagnosticLogPreview(rgb.g),

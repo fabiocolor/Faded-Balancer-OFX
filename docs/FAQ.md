@@ -168,7 +168,7 @@
 
 > The plug-in is designed for multiple OFX hosts; verify the current release matrix below.
 >
-> Faded Balancer Pro targets OFX image-effect hosts including DaVinci Resolve, Phoenix, Vegas Pro, Natron, and Nuke. v1.7.0 has been exercised end-to-end in DaVinci Resolve Studio 20.3.3 on Apple Silicon Metal. Other hosts remain compatibility targets until they are repeated in the current release test matrix.
+> Faded Balancer Pro targets OFX image-effect hosts including DaVinci Resolve, Phoenix, Vegas Pro, Natron, and Nuke. v1.7.0 has been exercised end-to-end in DaVinci Resolve Studio 20.3.3 on Apple Silicon Metal. The 1.9 working tree has been tested in DaVinci Resolve Studio 21 on Windows (CUDA) and in Natron 2.5 (CPU); see [Validation](VALIDATION.md) for what was run on each. Other hosts remain compatibility targets until they are repeated in the current release test matrix.
 >
 > **If the plugin fails to load in a specific host:**
 > 1. **Check the log file first** (`FadedBalancerPro_Unified.log`) - It will show exactly where loading fails

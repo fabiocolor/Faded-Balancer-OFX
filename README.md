@@ -1,6 +1,6 @@
 # Faded Balancer PRO
 
-![Version](https://img.shields.io/badge/version-v1.7.0-green)
+![Version](https://img.shields.io/badge/candidate-v1.9.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A **film restoration plugin** for balancing RGB channels and correcting faded film scans. Built for archivists, colorists, and anyone working with vintage or faded footage in DaVinci Resolve and other supported hosts.
@@ -56,13 +56,13 @@ Use **Pro** when you want the image-aware automatic workflow, inspectable recove
 
 ---
 
-## Quick Start (60 seconds)
+## Choosing a starting point in the 1.9 release candidate
 
-1. **Install** the plugin from installer ZIP (or [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)).
-2. In DaVinci Resolve, open the **Color** page and add the **FadedBalancerPro** effect to your clip.
-3. For a compacted channel, choose **Recovery Target: Auto** or click **Analyze Current Frame**. The OFX detects the target and fills inspectable dark/bright endpoints; you can refine them manually.
-4. Choose a **preset** (e.g. **Balanced Aggregate**) from the dropdown.
-5. Use **Channel Preview** to inspect each record and fine-tune **Fade Correction** or the channel controls.
+- On faded footage, start with **Auto balance → Balance** on the Balance page. By default it solves the shot together with its reel at equal weight (the whole clip in Natron and Nuke, the shots already balanced on the same Reel in Resolve); the status line says which level was used. For a whole reel, balance it shot by shot: see [Balancing a faded reel](docs/WORKFLOWS.md#workflow-6-balancing-a-faded-reel). Every value it works out (white and black point, the warm/magenta balance at five tones) appears on the same page and stays editable. If something that should be grey is still off, eyedrop it into **Neutral pick 1** (and a darker or lighter one into **Neutral pick 2**). The balance is held until you adjust or reset it.
+- For individual colours, continue with **Reference matching → Sample a patch pair**. Choose a slot and open **Pick in viewer**. Click a colour in the Auto Balance preview on the left and its counterpart in the reference on the right, or drag a box over an area such as a face to sample its whole range of tones, then choose **Save patch pair**. Instead of a reference, a patch's **Target** can be a built-in colour. Skin tones (fair, light, medium, dark, deep) are the recommended starting point; foliage, grass, sky, water, fire, sand and neutral grey are also offered, but depend on how well Auto Balance separated that material and may not have the intended effect on every shot. Each of the four patches can use a different reference still.
+- **Reference matching → Match whole frame** is available when you want an overall palette change and the two pictures have similar lighting and a similar mix of subjects.
+
+Use **Show affected colours** to check coverage and **Colour range** to adjust how far a patch reaches. **Keep unpicked colours** reduces spill into the rest of the scene. A **Protect colour** patch can help when two materials overlap in colour and brightness. **Reference mix** blends the reference adjustments, which preserve the luminance entering that stage. [Reference controls and file formats](docs/PARAMETER_REFERENCE.md#reference-matching)
 
 **Guided walkthrough:** [Quick Start Tutorial](docs/QUICK_START_TUTORIAL.md)
 **Problems?** See [Troubleshooting](docs/TROUBLESHOOTING.md). The plugin writes a log file that helps diagnose issues.
