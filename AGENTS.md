@@ -17,6 +17,12 @@ One unified OFX plug-in with a CPU fallback and host-selected GPU backends. This
 - Only float RGB/RGBA is advertised. Use signed power for gamma; preserve negative and super-white values; no final clamp.
 - `outputToCineon` is a legacy ID for Diagnostic Log Preview, not Cineon encoding.
 
+## Secrets
+- Never ask Fabio for a password, token, API key, machine login or licence key. Find its name in the vault's `95_SECRETS/SECRETS_CATALOGUE.md`, then run `secret get <scope>/<name>`; a note saying `secret://scope/name` means exactly that. Helper: `~/.local/bin/secret` (macOS/Linux), `secret.cmd` / `secret.ps1` (Windows, on PATH).
+- Fetch a value only inside the command that uses it (pipe it in, or `secret env <scope> -- <cmd>`). Never echo it, put it on a visible command line, write it to a lasting file, or paste it into chat, notes, commits or reports.
+- Licence keys are `licences/<product>`. Before activating, check seat placement in the catalogue's licence table and the vault's Licenses note, use only a free seat, never move a seat in use elsewhere without Fabio's approval, and release the seat when the test ends.
+- "Not a recipient" means the machine isn't keyed yet: follow "Adding a machine" in the catalogue, or decrypt on a keyed machine and pipe the value across. Check a machine with `secret get selftest/canary` (prints `canary-ok`).
+
 ## Change rules
 - Keep public parameter IDs and choice order unless a migration is designed.
 - Keep the math and stage order of every backend in sync. Backend failures must fail the render.
