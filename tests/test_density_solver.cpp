@@ -402,6 +402,111 @@ int main() {
            "nested pillarbox+letterbox highlight neutral", std::max(std::abs(wr - wg), std::abs(wb - wg)));
   }
 
+  // Single-channel zero-clipped border/shadow pixels (e.g. cyan overscan
+  // soundtrack border with R=0, G=0.05, B=0.07) must be skipped by
+  // gatherFrameSamples so they do not spike dR to ~4.0 and trip the
+  // red-dominant lighting guard on a balanced high-key scan.
+  {
+    const int W = 320, H = 200;
+    auto readZeroClip = [&](int x, int y, float rgba[4]) -> bool {
+      rgba[3] = 1.0f;
+      if (x >= W - 26 && x < W - 16) {
+        // Dark cyan overscan strip with zero-clipped red channel.
+        rgba[0] = 0.0f; rgba[1] = 0.05f; rgba[2] = 0.07f;
+        return true;
+      }
+      float v = 0.55f + 0.30f * float(x) / float(W);
+      if (((x + y) % 7) == 0) v = 0.25f;
+      rgba[0] = v; rgba[1] = v; rgba[2] = v;
+      return true;
+    };
+    std::vector<Sample> zcSamples;
+    NoiseAccumulator zcNoise;
+    expect(gatherFrameSamples(readZeroClip, 0, 0, W, H, false, 10000, zcSamples, zcNoise),
+           "zero-clip border gather succeeded", double(zcSamples.size()));
+    int zeroClipped = 0;
+    for (const auto &s : zcSamples)
+      if (std::min(s.r, std::min(s.g, s.b)) <= 0.002f) zeroClipped++;
+    expect(zeroClipped == 0, "zero-clipped single-channel pixels excluded", zeroClipped);
+    SolverInputs zi = in;
+    zi.framesSampled = 1;
+    zi.toneCurve = true;
+    SolverResult zRes = solveOpticalDensity(zcSamples, zcNoise, zi);
+    expect(!zRes.detected && zRes.alreadyBalanced,
+           "high-key balanced scan with cyan-clipped border stays balanced (not red-dominant error)",
+           zRes.alreadyBalanced);
+  }
+
+  // Dark night shot where 99.9% of the frame sits darker than dG=0.50 (so
+  // ladder[0] sits in the dark midtones) with sparse bright speculars (e.g.
+  // headlights/sirens at dG=0.13): toneFromLadder must extrapolate the bright
+  // end along the measured dye slope instead of holding a large constant offset
+  // that crushes speculars neon green.
+  {
+    std::vector<Sample> nightSamples;
+    for (int i = 0; i < 12000; ++i) {
+      float t = 0.07f + 0.23f * rnd();  // dG in [0.52, 1.15]
+      float fr = densityToIntensity(fadeDensity(intensityToDensity(t), 0));
+      float fg = densityToIntensity(fadeDensity(intensityToDensity(t), 1));
+      float fb = densityToIntensity(fadeDensity(intensityToDensity(t), 2));
+      nightSamples.push_back({fr, fg, fb, intensityToDensity(fr),
+                              intensityToDensity(fg), intensityToDensity(fb)});
+    }
+    SolverInputs ni = in;
+    ni.framesSampled = 1;
+    ni.toneCurve = true;
+    SolverResult nRes = solveOpticalDensity(nightSamples, noise, ni);
+    expect(nRes.detected && nRes.tone.on, "very dark night faded frame solved", nRes.dyeHealth[0]);
+    expect(nRes.tone.white <= 0.10f, "very dark night tone.white extended toward specular white",
+           nRes.tone.white);
+    UnfadeSettings ns;
+    ns.tone = nRes.tone;
+    ns.tone.limit = 0.0f;
+    // Test a sparse bright neutral highlight (0.74) that was absent from the dark sample set.
+    float hr = densityToIntensity(fadeDensity(intensityToDensity(0.74f), 0));
+    float hg = densityToIntensity(fadeDensity(intensityToDensity(0.74f), 1));
+    float hb = densityToIntensity(fadeDensity(intensityToDensity(0.74f), 2));
+    applyDensityUnfade(ns, hr, hg, hb);
+    expect(std::abs(intensityToDensity(hr) - intensityToDensity(hg)) < 0.09f,
+           "very dark night sparse highlight stays neutral (not green-crushed)",
+           intensityToDensity(hr) - intensityToDensity(hg));
+  }
+
+  // Balanced portrait / coloured-wall midtone belly (neutral white sky & dark
+  // coat, warm skin tones dominating the midtones, all three dye records
+  // healthy): Auto Balance must fail closed rather than bowing midtones cyan.
+  {
+    std::vector<Sample> portraitSamples;
+    for (int i = 0; i < 15000; ++i) {
+      int m = i % 100;
+      float r0, g0, b0;
+      if (m < 18) {
+        // Pale cool sky highlights
+        float t = 0.68f + 0.14f * rnd();
+        r0 = t * 0.96f; g0 = t; b0 = std::min(0.95f, t * 1.04f);
+      } else if (m < 38) {
+        // Neutral dark hair / jacket
+        float t = 0.06f + 0.06f * rnd();
+        r0 = t; g0 = t; b0 = t * 1.02f;
+      } else {
+        // Warm balanced skin midtones (62% of frame)
+        float k = 0.22f + 0.35f * rnd();
+        r0 = std::min(0.92f, k * 1.42f);
+        g0 = k;
+        b0 = k * 0.86f;
+      }
+      portraitSamples.push_back({r0, g0, b0, intensityToDensity(r0),
+                                 intensityToDensity(g0), intensityToDensity(b0)});
+    }
+    SolverInputs pi = in;
+    pi.framesSampled = 1;
+    pi.toneCurve = true;
+    SolverResult pRes = solveOpticalDensity(portraitSamples, noise, pi);
+    expect(!pRes.detected && pRes.alreadyBalanced,
+           "balanced warm-skin portrait fails closed (no midtone cyan shift)",
+           pRes.detected);
+  }
+
   // Disagreement is zero for identical solutions and grows with a cast.
   {
     UnfadeSettings a;
