@@ -37,12 +37,22 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
   - Double `Export LUT` overwrite to `AMIA 2026 Café\AMIA Grade 1.CUBE` (`35,939` lines, `1,187,939` bytes, dot decimals, zero commas).
   - Project Save → Close → Reload (`LABTEST_FadedUXStress_20261130`) + Deliver Render Queue full timeline export (`Complete`, `100%`, `2.84 s`).
 
+### DaVinci Resolve Studio 21.2.0.6 — Ubuntu 24.04 Linux, NVIDIA RTX 3090 X11 session 3 (`JIMIND`, CPU fallback path)
+- **Build:** Commit `9ac9c28` built locally on `JIMIND` (`g++ -O2 -std=c++17`, isolated ID `com.fabiocolor.FadedBalancerProV19Test`, SHA-256 `fa9d774e12bea1276e3861b58936d712e477cbadf9ebea032a1e43c9fadbfe3d`; zero `St10filesystem` undefined symbols verified via `nm -D -u`). Because `JIMIND` does not have `nvcc` or OpenCL headers installed, this local build exercised the `UX-05` CPU fallback path under Resolve's CUDA session (`234` completed CPU fallback renders across viewer, thumbnails, and Deliver, `0` crashes).
+- **Automated native C++ tests (`4/4` passed):** `test_density_solver`, `test_reference_match`, `test_reel_memory`, `test_save_cube`.
+- **Live Linux Resolve recording (`resolve-linux.mp4`, `1920×1080`, `112.9 s`):**
+  - 4-clip archival `Auto Balance` + Before/After split wipe: *Ben* night police car (vivid red siren, clean night blacks), *Counterattack/反击* 1976, *Obsession* Bujold, and balanced control *Breathless* 1983 (untouched).
+  - Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`), forward & reverse playback (`L`/`J`/`K`).
+  - Unicode Reference Still path (`AMIA 2026 Café/Ref Still 1.png`) + `Match Whole Frame` (`Unaligned gamut guide active`).
+  - Double `Export LUT` atomic overwrite to uppercase `.CUBE` inside Unicode folder (`AMIA 2026 Café/Linux Grade 1.CUBE`, `35,939` dot-decimal lines, `TITLE "Faded Balancer auto balance and reference match"`, mtime updated cleanly on second click, zero `libProResRAW.so` crash).
+  - Project Save → Close → Reload (`LABTEST_FadedLinux_20261130`) + 48-frame Deliver Render Queue ProRes 422 HQ export (`Complete`, `11.04 s`, `ffprobe` confirmed `1920×1080` `48` frames).
+
 ### Other OFX Hosts & Platforms Status (30 Nov 2026)
 
 | Host / Platform | Status | Notes |
 |---|---|---|
 | **DaVinci Resolve Studio (Windows CUDA, `RESTORE5`)** | **Verified (live recorded)** | Both 6-clip archival edge-case walkthrough (`resolve-windows-edgecases.mp4`) and 5-clip UX stress walkthrough (`resolve-windows-ux-stress.mp4`) passed with `0` errors, `0` CPU fallbacks. |
-| **DaVinci Resolve Studio (Linux, `JIMIND`)** | **Blocked awaiting unlock** | `DISPLAY=:0` unlock window expired at 13:42 UTC; re-unlock requested on the unlock thread. Local Linux `.ofx` compile of `98beac5` + zero `St10filesystem` ABI check passed on JiminU. Will record `resolve-linux.mp4` once unlock ready note arrives. |
+| **DaVinci Resolve Studio (Linux, `JIMIND`)** | **Verified (live recorded, CPU fallback path)** | Live X11 session 3 recording (`resolve-linux.mp4`, `112.9 s`), `4/4` C++ tests, zero `St10filesystem` symbols, Unicode `Match Whole Frame`, double `.CUBE` overwrite (`35,939` lines), Save/Reload, and 48-frame Deliver export all passed on Resolve Studio `21.2.0.6`. Native Linux CUDA build awaits a Linux host with `nvcc` installed. |
 | **DaVinci Resolve Studio (macOS Metal, `JIMIN-M5PRO`)** | **Skipped (do not disturb)** | Travelling with Fabio and being troubleshot; intentionally untouched. |
 | **Nuke 17.0v3 (`RESTORE5`)** | **Skipped (unlicensed)** | Installed at `C:\Program Files\Nuke17.0v3\Nuke17.0.exe`, but both `--indie` and standard return `ENT_STATUS_RLM_LICENSE_NOPRODUCT` / no Foundry login token. Documented and skipped per policy. |
 | **Phoenix Finish (`RESTORE5`)** | **Installed, GUI/license not active in CLI** | `C:\Program Files\Phoenix\FW2026_1\phoenix_finish.exe` present; earlier 1.9 CLI DPX qualification recorded in `docs/VALIDATION.md`. |
@@ -53,7 +63,7 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
 
 ## 3. Remaining Open Items / Watchlist for AMIA 2026
 
-1. **Linux Resolve live CUDA recording (`resolve-linux.mp4`):** Pending `JIMIND` `DISPLAY=:0` unlock notification (build `98beac5` locally on `JIMIND` with CUDA + zero `St10filesystem` check and record once unlocked).
+1. **Native Linux CUDA build (`nvcc`):** `resolve-linux.mp4` verified the Linux Resolve Studio `21.2.0.6` UI, ABI, LUT export, Reference Match, Save/Reload, and Deliver on the `UX-05` CPU fallback path (`JIMIND` lacked `nvcc` / OpenCL headers). A final native Linux CUDA build + parity pass should be run locally once CUDA Toolkit is installed on a Linux build host.
 2. **macOS Universal local release build & Metal recording (`resolve-macos.mp4`):** Pending Fabio's return with `JIMIN-M5PRO` and Screen Recording / Accessibility permissions.
 3. **Nuke / Fusion / Baselight / Flame live 1.9.0 pass:** Re-run `nuke_ux_stress.py` (already staged) on a workstation with an active Nuke license when available.
 4. **Windows zero-copy GPU padded stride on hosts with `rowBytes > width * 16`:** Resolve CUDA handled `1921×1081` cleanly (packed float4), and CPU/bridge paths handle arbitrary `rowBytes`, but if any third-party CUDA host supplies padded GPU pitch on odd widths, adding explicit `rowFloats` parameters to `RunCUDAKernel` / OpenCL / Metal kernels is a worthwhile post-AMIA hardening item.
