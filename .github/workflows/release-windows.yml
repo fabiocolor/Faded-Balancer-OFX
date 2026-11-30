@@ -20,7 +20,8 @@ permissions:
 
 jobs:
   build-release:
-    runs-on: windows-latest
+    # Pin Windows 2022 so MSVC 2022 matches CUDA 12.6.3 host-compiler checks.
+    runs-on: windows-2022
 
     steps:
       - name: Checkout
