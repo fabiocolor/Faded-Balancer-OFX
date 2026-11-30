@@ -125,6 +125,10 @@ typedef struct {
   int count, keepCount, coverage;
   float mix, palette, scaleRed, scaleBlue, offsetRed, offsetBlue;
   float keepInvTwoVariance;
+  /* 12-sector full-reference / color-chart hue & saturation calibration. */
+  int hueOn;
+  float hueRot[12];
+  float hueSat[12];
 } ReferenceMatch;
 
 FB_INLINE float matchLog(float v) { return FB_LOG(v > 1e-4f ? v : 1e-4f); }
@@ -187,14 +191,59 @@ FB_INLINE MatchPixel applyReferenceMatch(FB_ADDRESS const ReferenceMatch *p,
   out.r = nr * scale;
   out.g = g * scale;
   out.b = nb * scale;
-  /* Whole-frame palette match on colours no patch claimed. */
-  float keyLinR = srcR-srcY, keyLinB = srcB-srcY;
-  float curR = out.r-y, curB = out.b-y;
-  float pr = amount * (1-share) * p->palette * (p->scaleRed*keyLinR + p->offsetRed - curR);
-  float pb = amount * (1-share) * p->palette * (p->scaleBlue*keyLinB + p->offsetBlue - curB);
-  out.r += pr;
-  out.g -= (.2126f*pr + .0722f*pb) / .7152f;
-  out.b += pb;
+  /* Whole-frame calibration on colours no patch claimed. */
+  if (p->hueOn && p->palette > 0.0f) {
+    if (keyChroma > 1e-4f) {
+      /* 12-sector smooth hue rotation and saturation scaling in balanced
+         log-chroma space: preserves neutrals (keyChroma -> 0) and luminance. */
+      float ang = FB_ATAN2(keyB, keyR);
+      float f = (ang + 3.14159265f) * (12.0f / 6.28318531f) - 0.5f;
+      int i0 = (int)FB_FLOOR(f);
+      float frac = f - (float)i0;
+      int s0 = ((i0 % 12) + 12) % 12;
+      int s1 = (s0 + 1) % 12;
+      float dAng = p->hueRot[s0] + (p->hueRot[s1] - p->hueRot[s0]) * frac;
+      float sc = p->hueSat[s0] + (p->hueSat[s1] - p->hueSat[s0]) * frac;
+      float nMask = (keyChroma - 0.025f) / 0.06f;
+      nMask = nMask < 0.0f ? 0.0f : (nMask > 1.0f ? 1.0f : nMask);
+      nMask = nMask * nMask * (3.0f - 2.0f * nMask);
+      /* Stronger neutral and shadow guards when boosting saturation so muted
+         grey walls, lamp bounce, and dark dye-cloud grain are never amplified
+         into colour casts or speckles. */
+      float sMask = nMask;
+      if (sc > 1.0f) {
+        float sm = (keyChroma - 0.075f) / 0.115f;
+        sm = sm < 0.0f ? 0.0f : (sm > 1.0f ? 1.0f : sm);
+        float ym = (y - 0.03f) / 0.09f;
+        ym = ym < 0.0f ? 0.0f : (ym > 1.0f ? 1.0f : ym);
+        sMask = (sm * sm * (3.0f - 2.0f * sm)) * (ym * ym * (3.0f - 2.0f * ym));
+      }
+      float w = amount * (1.0f - share) * p->palette * nMask;
+      float wSat = amount * (1.0f - share) * p->palette * sMask;
+      float curR = matchLog(out.r) - matchLog(out.g);
+      float curB = matchLog(out.b) - matchLog(out.g);
+      float rot = dAng * w;
+      float sat = 1.0f + (sc - 1.0f) * wSat;
+      float cs = FB_COS(rot), sn = FB_SIN(rot);
+      float newR = (curR * cs - curB * sn) * sat;
+      float newB = (curR * sn + curB * cs) * sat;
+      float nr2 = out.r * FB_EXP(newR - curR);
+      float nb2 = out.b * FB_EXP(newB - curB);
+      float ny2 = .2126f*nr2 + .7152f*out.g + .0722f*nb2;
+      float scY = (ny2 > 1e-6f || ny2 < -1e-6f) ? y / ny2 : 1.0f;
+      out.r = nr2 * scY;
+      out.g = out.g * scY;
+      out.b = nb2 * scY;
+    }
+  } else {
+    float keyLinR = srcR-srcY, keyLinB = srcB-srcY;
+    float curR = out.r-y, curB = out.b-y;
+    float pr = amount * (1-share) * p->palette * (p->scaleRed*keyLinR + p->offsetRed - curR);
+    float pb = amount * (1-share) * p->palette * (p->scaleBlue*keyLinB + p->offsetBlue - curB);
+    out.r += pr;
+    out.g -= (.2126f*pr + .0722f*pb) / .7152f;
+    out.b += pb;
+  }
   return out;
 }
 )

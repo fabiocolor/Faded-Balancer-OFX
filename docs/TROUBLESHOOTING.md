@@ -24,11 +24,7 @@ Validating Windows CUDA or OpenCL? Use the [validation matrix](VALIDATION.md) so
 
 ### Finding the Log File
 
-The plugin automatically creates a log file when it loads. By default, it is located at:
-
-- **Windows**: `%TEMP%\FadedBalancerPro_Unified.log`
-- **macOS/Linux**: `$TMPDIR/FadedBalancerPro_Unified.log`, or `/tmp/FadedBalancerPro_Unified.log` when `TMPDIR` is unset
-- **Custom location**: Set via `OFX_PLUGIN_LOGFILE` environment variable
+Release builds disable logging by default for clean runtime performance. Set `OFX_PLUGIN_LOGFILE` before launching your host to capture a diagnostic log (development builds default to `%TEMP%\FadedBalancerPro_Unified.log` on Windows or `$TMPDIR/FadedBalancerPro_Unified.log` / `/tmp/FadedBalancerPro_Unified.log` on macOS/Linux):
 
 **Recommended: Set a fixed log file location**
 

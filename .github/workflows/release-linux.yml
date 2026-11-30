@@ -1,0 +1,128 @@
+name: Linux Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  actions: read
+
+jobs:
+  build-release:
+    # Build on Ubuntu 22.04 (glibc 2.35) for broad Linux VFX workstation compatibility.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install OpenCL, OpenGL, and Ninja build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            opencl-headers \
+            ocl-icd-opencl-dev \
+            libgl1-mesa-dev
+
+      - name: Install CUDA Toolkit (nvcc + static cudart)
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.6.3'
+          method: 'network'
+          sub-packages: '["nvcc", "cudart"]'
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build_unified -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUSE_UNIFIED=ON \
+            -DENABLE_LOGGING_BY_DEFAULT=OFF \
+            -DCMAKE_CUDA_ARCHITECTURES=all-major
+
+      - name: Build (Release)
+        run: |
+          cmake --build build_unified --parallel
+
+      - name: Run unit tests
+        run: |
+          ctest --test-dir build_unified -R "density_solver|reference_match|reel_memory" --output-on-failure
+
+      - name: Validate built plugin (CUDA + OpenCL + CPU, static cudart)
+        run: |
+          plugin="build_unified/FadedBalancerPro.ofx.bundle/Contents/Linux-x86-64/FadedBalancerPro.ofx"
+          opencl="build_unified/FadedBalancerPro.ofx.bundle/Contents/Linux-x86-64/FadedBalancerOpenCL.cl"
+          test -f "$plugin"
+          test -f "$opencl"
+          grep -qE 'CUDAToolkit_FOUND:INTERNAL=TRUE|CMAKE_CUDA_COMPILER:FILEPATH=.+nvcc' build_unified/CMakeCache.txt
+          ldd "$plugin"
+          if ldd "$plugin" | grep -qi 'libcudart'; then
+            echo "Error: libcudart must be statically linked for plug-and-play Linux installs" >&2
+            exit 1
+          fi
+          if nm -D -u "$plugin" | grep -q 'St10filesystem'; then
+            echo "Error: Linux plugin must not import std::filesystem (collides with Resolve libProResRAW.so ABI)" >&2
+            exit 1
+          fi
+
+      - name: Resolve release version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=1.9.0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release packages and checksums
+        run: |
+          ver="${{ steps.version.outputs.value }}"
+          pkg_dir="dist/FadedBalancerPro-${ver}-linux-x86_64"
+          mkdir -p "$pkg_dir" dist/public
+
+          cp -R "build_unified/FadedBalancerPro.ofx.bundle" "$pkg_dir/"
+          cp "packaging/linux/install.sh" "$pkg_dir/install.sh"
+          cp "packaging/linux/uninstall.sh" "$pkg_dir/uninstall.sh"
+          cp "docs/INSTALL_LINUX.md" "$pkg_dir/INSTALL_LINUX.md"
+          chmod +x "$pkg_dir/install.sh" "$pkg_dir/uninstall.sh"
+
+          tar -C dist -czf "dist/FadedBalancerPro-${ver}-linux-x86_64.tar.gz" "FadedBalancerPro-${ver}-linux-x86_64"
+          tar -C build_unified -czf "dist/FadedBalancerPro-ofx-bundle-linux-x86_64.tar.gz" "FadedBalancerPro.ofx.bundle"
+
+          cp "dist/FadedBalancerPro-${ver}-linux-x86_64.tar.gz" "dist/public/"
+          cp "dist/FadedBalancerPro-ofx-bundle-linux-x86_64.tar.gz" "dist/public/"
+          cp "docs/INSTALL_LINUX.md" "dist/public/INSTALL_LINUX.md"
+
+          (
+            cd dist
+            sha256sum FadedBalancerPro-*.tar.gz > SHA256SUMS-linux.txt
+          )
+          cp "dist/SHA256SUMS-linux.txt" "dist/public/"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadedbalancer-linux-release
+          path: |
+            dist/FadedBalancerPro-*.tar.gz
+            dist/SHA256SUMS-linux.txt
+            dist/public/*
+
+      - name: Generate artifact attestation
+        if: github.event.repository.private != true
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: 'dist/FadedBalancerPro-*.tar.gz'
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/public/*

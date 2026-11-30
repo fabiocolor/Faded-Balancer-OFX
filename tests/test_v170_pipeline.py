@@ -262,19 +262,21 @@ def test_processing_contract() -> None:
     missing_analysis = [marker for marker in analysis_markers if marker not in source]
     if missing_analysis:
         raise AssertionError(f"current-frame analyzer markers missing: {', '.join(missing_analysis)}")
-    if "setIsSecret(true)" in source:
-        raise AssertionError("Pro processing controls must not be hidden in compatibility hosts")
+    # Pro is the automatic edition: manual DCTL-edition controls are hidden
+    # (secret) but stay defined with their IDs so older projects still load.
+    if "param->setIsSecret(true);" not in source or "beginHidden();" not in source:
+        raise AssertionError("Pro must hide the manual DCTL-edition controls, not delete them")
+    if "usesTabbedPages" in source or 'definePageParam("Expert")' in source:
+        raise AssertionError("Pro uses one page in every host; no Expert tab")
     if "doubleParam->setDigits(3);" not in source:
         raise AssertionError(
             "OFX double parameters must request three-decimal display precision"
         )
     if "Normalized DIAMANT inclusive render window" not in source:
         raise AssertionError("DIAMANT full-frame renders must include the last row and column")
-    for host in ["Nuke", "Phoenix", "DIAMANT"]:
-        if f'hostName.find("{host}")' not in source:
+    for host in ["Nuke", "Phoenix", "DIAMANT", "Dustbuster"]:
+        if f'.find("{host}")' not in source:
             raise AssertionError(f"plain-label compatibility handling missing for {host}")
-    if 'hostName.find("Dustbuster")' not in source:
-        raise AssertionError("DIAMANT's advertised Dustbuster host identifier is missing")
 
 
 def test_release_contract() -> None:

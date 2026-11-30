@@ -94,6 +94,8 @@ message(STATUS "  CPU fallback: ALWAYS AVAILABLE")
 
 add_library(FadedBalancerPro MODULE
   src/FadedBalancerReferenceStill.cpp
+  src/FadedBalancerClipboard.cpp
+  src/FadedBalancerFileDialog.cpp
   ${SOURCE_FILE}
   lib/ofxsCore.cpp
   lib/ofxsImageEffect.cpp
@@ -103,6 +105,15 @@ add_library(FadedBalancerPro MODULE
   lib/ofxsParams.cpp
   lib/ofxsProperty.cpp
   lib/ofxsPropertyValidation.cpp)
+
+if(WIN32)
+  target_link_libraries(FadedBalancerPro PRIVATE user32 comdlg32)
+elseif(APPLE)
+  find_library(APPLICATIONSERVICES_FRAMEWORK ApplicationServices REQUIRED)
+  find_library(APPKIT_FRAMEWORK AppKit REQUIRED)
+  target_link_libraries(FadedBalancerPro PRIVATE ${APPLICATIONSERVICES_FRAMEWORK} ${APPKIT_FRAMEWORK})
+  set_source_files_properties(src/FadedBalancerFileDialog.cpp PROPERTIES COMPILE_FLAGS "-x objective-c++")
+endif()
 
 target_include_directories(FadedBalancerPro PRIVATE ${OFX_INCLUDE} src)
 if(PLUGIN_IDENTIFIER_OVERRIDE)
@@ -115,7 +126,11 @@ if(PLUGIN_NAME_OVERRIDE)
 endif()
 
 if(CUDAToolkit_FOUND)
-  target_link_libraries(FadedBalancerPro PRIVATE CUDA::cudart)
+  if(TARGET CUDA::cudart_static)
+    target_link_libraries(FadedBalancerPro PRIVATE CUDA::cudart_static)
+  else()
+    target_link_libraries(FadedBalancerPro PRIVATE CUDA::cudart)
+  endif()
   set_target_properties(FadedBalancerPro PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
     CUDA_RESOLVE_DEVICE_SYMBOLS ON)
@@ -131,6 +146,10 @@ endif()
 if(OpenCL_FOUND)
   target_link_libraries(FadedBalancerPro PRIVATE OpenCL::OpenCL)
   target_compile_definitions(FadedBalancerPro PRIVATE CL_TARGET_OPENCL_VERSION=120)
+  if(MSVC)
+    target_link_libraries(FadedBalancerPro PRIVATE delayimp)
+    target_link_options(FadedBalancerPro PRIVATE /DELAYLOAD:OpenCL.dll)
+  endif()
 endif()
 
 # Standalone OpenCL resource, with the shared CPU/CUDA/Metal match math inlined.
@@ -158,6 +177,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(test_density_solver tests/test_density_solver.cpp)
+  target_include_directories(test_density_solver PRIVATE src include)
+  add_test(NAME density_solver COMMAND test_density_solver)
   add_executable(test_reference_match tests/test_reference_match.cpp)
   target_include_directories(test_reference_match PRIVATE src include)
   add_test(NAME reference_match COMMAND test_reference_match)
@@ -290,7 +312,7 @@ elseif(UNIX AND NOT APPLE)
   set_target_properties(FadedBalancerPro PROPERTIES
     OUTPUT_NAME ${PLUGIN_BINARY_NAME}
     PREFIX ""
-    SUFFIX ".ofx"
+    SUFFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${BUNDLE_LINUX_DIR}")
 
   # Copy OpenCL kernel if available

@@ -80,7 +80,7 @@ int main() {
   std::error_code ec;
   fs::remove_all(dir, ec);
   Store &store = Store::instance();
-  store.setDirectory(dir);
+  store.setDirectory(dir.string());
 
   // Serialize round trip; densities are rebuilt from r, g, b.
   {

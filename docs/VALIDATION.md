@@ -1,10 +1,55 @@
-# Faded Balancer Pro v1.7 Validation
+# Faded Balancer Pro validation
 
 Validation is recorded per host, version, operating system, and backend. A
 successful build or plug-in discovery is not a render pass. Each host result
 below required a non-identity output and a clean backend-completion marker.
 
-## Installed-host results
+## DustBuster+ picture comparison with Resolve, 29 November 2026
+
+The saved Resolve Studio 21.1.2.10 Windows Fusion CPU delivery of the *Obsession* title shot provided the visual benchmark (decoded matched frame `78e9195dfeb9cc726f13937b3ef21e8d`). DustBuster+ 15.0.37 on Windows independently balanced the same source and fitted the same colour reference on CPU at 75% Whole-Frame Strength. The DustBuster input was decoded directly from the original JPEG into a 10-bit RGB DPX. Resolve sampled eight frames of its repeated still and DustBuster sampled the parked frame.
+
+After aligning the Resolve delivery to the source raster, the mean absolute difference per RGB channel in the central picture area was 0.98 on a 0–255 scale. Mean CIEDE2000 was 0.86 using the same Rec.709-to-sRGB viewing transform for both images. The earlier DustBuster browser previews had inherited a linear-light tag on display-encoded pixels, which made them look washed out.
+
+The revised test build restores neutral dye gain and gamma when DustBuster returns missing values as all-zero triples. All three ungraded 2048 × 1556 DPX frames passed through exactly at 10-bit precision. The two-range project from the marker test below reopened with both reference paths offline and reproduced all three original frame hashes after clearing the previous renders and cache. The Windows binary SHA-256 was `8715385b5c7d009c6aa21a315769072a4c00286d992b95b4d542543d864b21f9`.
+
+On a separate *Obsession* shot with an aligned, independently balanced transfer exported from Resolve, the automatic fit reduced the centre frame's mean absolute RGB error from 29.2 to 22.7 levels out of 255. A neutral pick on the coat followed by a refit yielded 22.4. The coat and trees retained a visible magenta cast across all three sampled frames.
+
+## DustBuster+ shot ranges, 29 November 2026
+
+DIAMANT-Film DustBuster+ 15.0.37 on Windows rendered the project-owned balance and whole-frame reference match on CPU. The final candidate used the test identifier `com.fabiocolor.FadedBalancerPanelStudy`. Its Windows binary SHA-256 was `7c9af752183c01416cb66bcb9bea5d0f66954ecb2b23510862d84eac8b6bdb5e`.
+
+| Native test | Result |
+|---|---|
+| Add a CUT at frame 2 of one continuous three-frame DPX sequence | The original filter still covered frames 1–3. **Change Filter Range → Split on Cuts** created ranges 1–1 and 2–3. |
+| Identical source on all three frames, same balance, different reference on either side | The saved project contained two different fitted curves. Frame 1 decoded to `b5e0eb084b16f6acf014fcda921ab427`. Frames 2 and 3 both decoded to `fb1259b9a81acc8a24f41676f3fa8300`. With reference matching disabled all three decoded to `02e4fec78a065953ad608d6206902817`. |
+| Restart and run Render All with both reference paths offline | The previous outputs and render cache were moved out of the project while closed. All three newly rendered DPXs reproduced their respective decoded pixel hashes, including on the final build. |
+| Replace frames 2–3 with a different film shot and fit both ranges to the same reference | The two parked frames produced different balances and different reference curves. The right range decoded to `f03e9efb418eae15f888897c94d6d7e6`. A centre neutral pick changed only that range. Running Auto Balance again and refitting restored its original pixels. |
+
+The check covers current-frame balance, the numeric neutral pick, whole-frame match, range isolation and offline project rendering on this host. It does not qualify the single-colour preset workflow, other DIAMANT versions, or a DustBuster GPU delivery. [Operator steps](QUICK_START_TUTORIAL.md#dustbuster-15037-on-a-continuous-reel)
+
+## Earlier simplified 1.9 panel, 29 November 2026
+
+The Windows candidate used a separate test identifier and display name, Faded Balancer Panel Study. The final test binary's SHA-256 was `e998fd14dd84a6533571f59cb142a434a0da2dc8e6ad651325b23f405e3fe79e`. The preceding build had the same Resolve and Phoenix paths and exposed the two status parameters as label strings in DIAMANT.
+
+| Host | Evidence on this build |
+|---|---|
+| Resolve Studio 21.1.2.10, Windows, Fusion page | Auto Balance used eight available frames. Matching the colour copy reported an aligned fit with 11 of 12 hue sectors. The 1920×1080 delivery differed from bypass. The saved project reopened with the same curve and decoded output. Before / After produced a separate wipe render. On a fresh effect with the Fusion page active, a current-frame solve, centre neutral pick, reset and save completed. The delivery log reported CPU processing. |
+| Phoenix Finish 2025.4.004, Windows | Phoenix described both OFX contexts and instantiated the plug-in. The native CLI reloaded a saved whole-frame fit and exported a 10-bit DPX. Decoded frame hashes differed for the source, saved match and affected-colour mask. The fit was calculated with the production matching routine before loading it into the composition. Interactive analysis, neutral picking, still browsing and status redraw require a GUI test. |
+| DIAMANT-Film DustBuster+ 15.0.37, Windows | **Failed grade persistence.** The native inspector ran Auto Balance on a three-frame DPX fixture. Analysis detected a two-channel fade with 80% confidence. Both status rows appeared with the revised descriptors but their values stayed blank. The inspector accepted a reference path and ran Match Whole Frame. Checking Use Reference Match manually and switching between the faded and graded reference images produced identical decoded frames. In the saved project, the reference path and operator-set switch survived, the hue curve was empty, and tone rows and matching offsets had their defaults. |
+
+On RESTORE5, a fresh Resolve project using the final binary produced the same 1920×1080 decoded match as the preceding build (`78e9195dfeb9cc726f13937b3ef21e8d`). The final Phoenix source and saved-match decoded frame hashes were `f8092ffa7c55018f953608cdd7aaee02` and `c455f2cc3608b41f0c873fa3faede240`.
+
+In DustBuster+, small rounding differences between the input and exported DPX initially gave different checksums. The donor-swap control produced the same checksum on all three frames for both references (`1d883683226fcd31a7380694e3c3f992`). A separate diagnostic build advertised the legacy OFX permission for the plug-in to write parameters. DustBuster+ accepted the descriptor, but its renderer still read an empty hue curve and zero offsets. This prevents release of the one-click workflow for 15.0.37.
+
+The Resolve action time and the page matter for automation. A static Fusion edit with an undefined time previously requested frame −2,000,000,000. The candidate declines out-of-range requests. A scripted pick issued directly after a delivery also stalled. The pick completed with the Fusion page active and a valid playhead time.
+
+The universal macOS bundle built locally. The pipeline contracts and both CTest targets passed. The Apple Metal compiler built the embedded production kernel, Clang accepted the OpenCL 1.2 source, and NVIDIA nvcc compiled the CUDA kernel to PTX. These compilation checks do not qualify a GPU host render.
+
+### Full-reference study
+
+Six film shots from three titles were tested from both Auto Balance and an already graded starting point, with eight donors and three chart/grayscale controls. The 396 renders used the production CPU fit and pixel transform at 0%, 35%, 75% and 100% strength. At 75%, the exact colour frame improved mean CIELAB a*b* error from 9.48 to 8.84 on the six Auto Balance starts. An unrelated chart worsened all six. Desaturating a chart and supplying the original colour chart reduced error from 17.35 to 3.01. A painting applied to grayscale found zero common hue sectors and still produced a tint through the palette fallback. An earlier Auto Balance pass was baked into the input proxies. These results measure the reference stage on the selected stills.
+
+## Installed-host results for 1.7
 
 | Host | Platform | Backend path | Verified result |
 |---|---|---|---|

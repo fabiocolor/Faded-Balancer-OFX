@@ -12,6 +12,10 @@
 #define FB_EXP exp
 #define FB_LOG log
 #define FB_SQRT sqrt
+#define FB_ATAN2 atan2
+#define FB_COS cos
+#define FB_SIN sin
+#define FB_FLOOR floor
 #define FB_MATCH_CODE(...) __VA_ARGS__
 #include "FadedBalancerMatch.inc"
 #undef FB_MATCH_CODE

@@ -248,27 +248,31 @@ inline bool gatherFrameSamples(ReadPixel read, int x1, int y1, int x2, int y2,
   };
 
   // Active picture box: skip letterbox / pillarbox bars and lifted-base gate
-  // borders so they cannot skew the density quantiles.
+  // borders so they cannot skew the density quantiles. Use a two-pass crop
+  // (outer pillarboxes first, then letterboxes inside the active X span, then
+  // refine both) so a 4:3 scan with faded film-base letterbox bars placed in a
+  // 16:9 pillarboxed timeline does not fail row variance on the pillarbox step.
   const int baseMarginX = (width >= 128) ? static_cast<int>(width * 0.04) : 0;
   const int baseMarginY = (height >= 128) ? static_cast<int>(height * 0.04) : 0;
   int xStart = baseMarginX, xEnd = width - baseMarginX;
   int yStart = baseMarginY, yEnd = height - baseMarginY;
   if (width >= 128 && height >= 128) {
-    const int maxCropY = static_cast<int>(height * 0.22);
-    const int maxCropX = static_cast<int>(width * 0.22);
-    auto isBorderLine = [&](bool row, int at) -> bool {
+    const int maxCropY = static_cast<int>(height * 0.28);
+    const int maxCropX = static_cast<int>(width * 0.28);
+    auto isBorderLine = [&](bool row, int at, int spanStart, int spanEnd) -> bool {
       double sum = 0.0, sum2 = 0.0;
       int cnt = 0;
+      const int span = std::max(1, spanEnd - spanStart);
       if (row) {
-        const int xs = std::max(1, width / 64);
-        for (int x = x1 + baseMarginX; x < x2 - baseMarginX; x += xs) {
+        const int xs = std::max(1, span / 64);
+        for (int x = x1 + spanStart; x < x1 + spanEnd; x += xs) {
           double lum;
           if (!lumaAt(x, at, lum)) continue;
           sum += lum; sum2 += lum * lum; cnt++;
         }
       } else {
-        const int ys = std::max(1, height / 64);
-        for (int y = y1 + baseMarginY; y < y2 - baseMarginY; y += ys) {
+        const int ys = std::max(1, span / 64);
+        for (int y = y1 + spanStart; y < y1 + spanEnd; y += ys) {
           double lum;
           if (!lumaAt(at, y, lum)) continue;
           sum += lum; sum2 += lum * lum; cnt++;
@@ -277,12 +281,14 @@ inline bool gatherFrameSamples(ReadPixel read, int x1, int y1, int x2, int y2,
       if (cnt < 8) return true;
       double mean = sum / cnt;
       double var = std::max(0.0, sum2 / cnt - mean * mean);
-      return (mean < 0.045) || (var < 0.0004 && mean < 0.14);
+      return (mean < 0.025) || (var < 0.0005 && mean < 0.16);
     };
-    while (yStart < maxCropY && isBorderLine(true, y1 + yStart)) yStart += 4;
-    while (height - yEnd < maxCropY && isBorderLine(true, y1 + yEnd - 1)) yEnd -= 4;
-    while (xStart < maxCropX && isBorderLine(false, x1 + xStart)) xStart += 4;
-    while (width - xEnd < maxCropX && isBorderLine(false, x1 + xEnd - 1)) xEnd -= 4;
+    for (int pass = 0; pass < 2; ++pass) {
+      while (xStart < maxCropX && isBorderLine(false, x1 + xStart, yStart, yEnd)) xStart += 4;
+      while (width - xEnd < maxCropX && isBorderLine(false, x1 + xEnd - 1, yStart, yEnd)) xEnd -= 4;
+      while (yStart < maxCropY && isBorderLine(true, y1 + yStart, xStart, xEnd)) yStart += 4;
+      while (height - yEnd < maxCropY && isBorderLine(true, y1 + yEnd - 1, xStart, xEnd)) yEnd -= 4;
+    }
     xStart = std::min(xStart + std::max(2, width / 50), width / 3);
     xEnd = std::max(xEnd - std::max(2, width / 50), (2 * width) / 3);
     yStart = std::min(yStart + std::max(2, height / 50), height / 3);
@@ -619,18 +625,35 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
     pickCount++;
   }
 
-  // Cast-invariant standardization per channel: z = (D - median) / IQR.
-  float medD[3], iqrD[3];
+  // Cast-invariant standardization per channel: z = (D - median) / scale.
+  // Using max(IQR, 0.526 * (q90 - q10)) keeps affine dye-fading scale ratios
+  // intact on moderate plateaus. On strongly skewed dark-dominant or
+  // bright-dominant frames (>68% of the density span on one side of the
+  // median, e.g. night exteriors with practical lights or dark interiors with
+  // bright shirts/windows), switch the spine and ladder to range-normalized
+  // coordinates (D - q01) / (q99 - q01) and equal-tone slices so 1-15% real
+  // highlights are not drowned by 85-95% shadow pixels.
+  float medD[3], iqrD[3], q01D[3], q99D[3], rangeD[3];
   for (int c = 0; c < 3; ++c) {
     std::vector<float> col;
     col.reserve(samples.size());
     for (const auto &s : samples) col.push_back(c == 0 ? s.dR : (c == 1 ? s.dG : s.dB));
+    float q01 = quantileOf(col, 0.01);
+    float q10 = quantileOf(col, 0.10);
     float q25 = quantileOf(col, 0.25);
     float q50 = quantileOf(col, 0.50);
     float q75 = quantileOf(col, 0.75);
+    float q90 = quantileOf(col, 0.90);
+    float q99 = quantileOf(col, 0.99);
+    q01D[c] = q01;
+    q99D[c] = q99;
+    rangeD[c] = std::max(0.05f, q99 - q01);
     medD[c] = q50;
-    iqrD[c] = std::max(0.06f, q75 - q25);
+    iqrD[c] = std::max(0.03f, std::max(q75 - q25, 0.526f * (q90 - q10)));
   }
+  const float gSpan99 = q99D[1] - q01D[1];
+  const float gSkew = (gSpan99 > 0.05f) ? (medD[1] - q01D[1]) / gSpan99 : 0.5f;
+  const bool skewedTone = (gSpan99 >= 0.30f) && (gSkew > 0.68f || gSkew < 0.32f);
 
   // Neutral spine: pixels whose standardized densities agree on all three
   // records. Affine dye fading cancels out on achromatic surfaces.
@@ -642,26 +665,43 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
   rgAll.reserve(samples.size());
   ybAll.reserve(samples.size());
   for (const auto &s : samples) {
-    float zR = (s.dR - medD[0]) / iqrD[0];
-    float zG = (s.dG - medD[1]) / iqrD[1];
-    float zB = (s.dB - medD[2]) / iqrD[2];
-    float zSpread = std::max(zR, std::max(zG, zB)) - std::min(zR, std::min(zG, zB));
-    if (zSpread <= 0.40f) spine.push_back({(zR + zG + zB) / 3.0f, s.dR, s.dG, s.dB});
-    if (zSpread <= 0.55f) lowChromaSpreadCount++;
+    float zR, zG, zB, zSpread;
+    if (skewedTone) {
+      zR = (s.dR - q01D[0]) / rangeD[0];
+      zG = (s.dG - q01D[1]) / rangeD[1];
+      zB = (s.dB - q01D[2]) / rangeD[2];
+      zSpread = std::max(zR, std::max(zG, zB)) - std::min(zR, std::min(zG, zB));
+      if (zSpread <= 0.14f) spine.push_back({(zR + zG + zB) / 3.0f, s.dR, s.dG, s.dB});
+      if (zSpread <= 0.19f) lowChromaSpreadCount++;
+    } else {
+      zR = (s.dR - medD[0]) / iqrD[0];
+      zG = (s.dG - medD[1]) / iqrD[1];
+      zB = (s.dB - medD[2]) / iqrD[2];
+      zSpread = std::max(zR, std::max(zG, zB)) - std::min(zR, std::min(zG, zB));
+      if (zSpread <= 0.40f) spine.push_back({(zR + zG + zB) / 3.0f, s.dR, s.dG, s.dB});
+      if (zSpread <= 0.55f) lowChromaSpreadCount++;
+    }
     float luma = std::max(0.08f, s.r * 0.2126f + s.g * 0.7152f + s.b * 0.0722f);
     rgAll.push_back((s.r - s.g) / luma);
     ybAll.push_back((0.5f * (s.r + s.g) - s.b) / luma);
   }
 
-  // One-colour-scene guard.
+  // One-colour-scene guard. Use max(IQR, 0.526*(q90-q10)) so a bright sky or
+  // dark ground covering 60-80% of the frame does not hide the foreground's
+  // colour diversity.
+  const float rgQ10 = quantileOf(rgAll, 0.10);
   const float rgQ25 = quantileOf(rgAll, 0.25);
   const float rgQ50 = quantileOf(rgAll, 0.50);
   const float rgQ75 = quantileOf(rgAll, 0.75);
+  const float rgQ90 = quantileOf(rgAll, 0.90);
+  const float ybQ10 = quantileOf(ybAll, 0.10);
   const float ybQ25 = quantileOf(ybAll, 0.25);
   const float ybQ50 = quantileOf(ybAll, 0.50);
   const float ybQ75 = quantileOf(ybAll, 0.75);
+  const float ybQ90 = quantileOf(ybAll, 0.90);
   const double hueDiversity =
-      static_cast<double>(rgQ75 - rgQ25) + static_cast<double>(ybQ75 - ybQ25);
+      static_cast<double>(std::max(rgQ75 - rgQ25, 0.526f * (rgQ90 - rgQ10))) +
+      static_cast<double>(std::max(ybQ75 - ybQ25, 0.526f * (ybQ90 - ybQ10)));
   const double rawCastMag = std::hypot(static_cast<double>(rgQ50), static_cast<double>(ybQ50));
   if (!hasNeutralHint && hueDiversity < 0.09 && rawCastMag > 0.14 &&
       static_cast<double>(lowChromaSpreadCount) / static_cast<double>(samples.size()) > 0.82) {
@@ -671,9 +711,9 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
   if (spine.size() < 128) {
     spine.clear();
     for (const auto &s : samples) {
-      float zR = (s.dR - medD[0]) / iqrD[0];
-      float zG = (s.dG - medD[1]) / iqrD[1];
-      float zB = (s.dB - medD[2]) / iqrD[2];
+      float zR = skewedTone ? (s.dR - q01D[0]) / rangeD[0] : (s.dR - medD[0]) / iqrD[0];
+      float zG = skewedTone ? (s.dG - q01D[1]) / rangeD[1] : (s.dG - medD[1]) / iqrD[1];
+      float zB = skewedTone ? (s.dB - q01D[2]) / rangeD[2] : (s.dB - medD[2]) / iqrD[2];
       spine.push_back({(zR + zG + zB) / 3.0f, s.dR, s.dG, s.dB});
     }
   }
@@ -685,6 +725,32 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
     size_t e = std::max(b + 1, static_cast<size_t>(hiFrac * static_cast<double>(spine.size())));
     e = std::min(e, spine.size());
     b = std::min(b, e - 1);
+    std::vector<float> ch[3];
+    for (int c = 0; c < 3; ++c) ch[c].reserve(e - b);
+    for (size_t i = b; i < e; ++i) {
+      ch[0].push_back(spine[i].dR);
+      ch[1].push_back(spine[i].dG);
+      ch[2].push_back(spine[i].dB);
+    }
+    for (int c = 0; c < 3; ++c) outD[c] = quantileOf(ch[c], 0.50);
+  };
+
+  auto spineAtTone = [&](float tc, float halfW, double outD[3]) {
+    auto itLo = std::lower_bound(spine.begin(), spine.end(), tc - halfW,
+                                 [](const SpineSample &a, float v) { return a.tone < v; });
+    auto itHi = std::upper_bound(spine.begin(), spine.end(), tc + halfW,
+                                 [](float v, const SpineSample &a) { return v < a.tone; });
+    size_t b = static_cast<size_t>(itLo - spine.begin());
+    size_t e = static_cast<size_t>(itHi - spine.begin());
+    if (e - b < 8) {
+      size_t mid = static_cast<size_t>(
+          std::lower_bound(spine.begin(), spine.end(), tc,
+                           [](const SpineSample &a, float v) { return a.tone < v; }) -
+          spine.begin());
+      b = mid > 8 ? mid - 8 : 0;
+      e = std::min(spine.size(), b + 16);
+      if (e > b && e - b < 16 && e == spine.size()) b = e > 16 ? e - 16 : 0;
+    }
     std::vector<float> ch[3];
     for (int c = 0; c < 3; ++c) ch[c].reserve(e - b);
     for (size_t i = b; i < e; ++i) {
@@ -707,16 +773,50 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
   const double ladderW[kLadder] = {0.0, 0.5, 0.5, 0.5, 0.5, 10.0,
                                    0.5, 0.5, 0.5, 0.5, 4.0};
   double ladder[kLadder][3];
-  for (int i = 0; i < kLadder; ++i) spineBand(ladderLo[i], ladderHi[i], ladder[i]);
-  const double *dWhite = ladder[0];
-  // Wider classification bands (anchor choice, health and fail-closed tests).
   double dBright[3], dCMid[3], dDark[3];
-  spineBand(0.08, 0.22, dBright);
-  spineBand(0.42, 0.58, dCMid);
-  spineBand(0.78, 0.92, dDark);
+  if (skewedTone && spine.size() >= 32) {
+    const float tLo = spine[static_cast<size_t>(0.002 * static_cast<double>(spine.size() - 1))].tone;
+    const float tHi = spine[static_cast<size_t>(0.995 * static_cast<double>(spine.size() - 1))].tone;
+    const float hw = std::max(0.03f, (tHi - tLo) / 14.0f);
+    for (int i = 0; i < kLadder; ++i)
+      spineAtTone(tLo + (tHi - tLo) * (static_cast<float>(i) / static_cast<float>(kLadder - 1)),
+                  hw, ladder[i]);
+    for (int c = 0; c < 3; ++c) {
+      dBright[c] = ladder[1][c];
+      dCMid[c] = ladder[5][c];
+      dDark[c] = ladder[9][c];
+    }
+  } else {
+    for (int i = 0; i < kLadder; ++i) spineBand(ladderLo[i], ladderHi[i], ladder[i]);
+    // Wider classification bands (anchor choice, health and fail-closed tests).
+    spineBand(0.08, 0.22, dBright);
+    spineBand(0.42, 0.58, dCMid);
+    spineBand(0.78, 0.92, dDark);
+  }
+  const double *dWhite = ladder[0];
 
   double span[3];
   for (int c = 0; c < 3; ++c) span[c] = std::max(0.05, dDark[c] - dBright[c]);
+  // On frames dominated (>75%) by a uniform sky, wall, or dark ground, the
+  // 8-22% and 78-92% rank bands can both fall inside the background plateau
+  // even when real subject detail spans the 2-8% and 92-98% tails.
+  double maxCoreSpan = std::max(span[0], std::max(span[1], span[2]));
+  if (maxCoreSpan < 0.20) {
+    double dBrightWide[3], dDarkWide[3];
+    spineBand(0.02, 0.08, dBrightWide);
+    spineBand(0.92, 0.98, dDarkWide);
+    double wideSpan[3];
+    for (int c = 0; c < 3; ++c) wideSpan[c] = std::max(0.05, dDarkWide[c] - dBrightWide[c]);
+    double maxWideSpan = std::max(wideSpan[0], std::max(wideSpan[1], wideSpan[2]));
+    if (maxWideSpan >= 0.22) {
+      for (int c = 0; c < 3; ++c) {
+        dBright[c] = dBrightWide[c];
+        dDark[c] = dDarkWide[c];
+        span[c] = wideSpan[c];
+        dCMid[c] = 0.5 * (dBrightWide[c] + dDarkWide[c]);
+      }
+    }
+  }
 
   // Anchor: healthiest surviving dye. Magenta (G) is the most stable record,
   // so prefer it when it is close to the widest span.
@@ -1025,13 +1125,36 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
                 [](const GreyCandidate &a, const GreyCandidate &b) { return a.tone < b.tone; });
       std::vector<GreyCandidate> keep;
       const int slices = 20;
-      for (int sl = 0; sl < slices; ++sl) {
-        size_t b0 = cand.size() * sl / slices, b1 = cand.size() * (sl + 1) / slices;
-        if (b1 <= b0) continue;
-        size_t take = std::max<size_t>(1, (b1 - b0) / 4);
-        std::nth_element(cand.begin() + b0, cand.begin() + b0 + take - 1, cand.begin() + b1,
-                         [](const GreyCandidate &a, const GreyCandidate &b) { return a.chroma < b.chroma; });
-        keep.insert(keep.end(), cand.begin() + b0, cand.begin() + b0 + take);
+      if (skewedTone) {
+        const float cLo = cand[static_cast<size_t>(0.002 * static_cast<double>(cand.size() - 1))].tone;
+        const float cHi = cand[static_cast<size_t>(0.995 * static_cast<double>(cand.size() - 1))].tone;
+        const float cSpan = std::max(0.05f, cHi - cLo);
+        for (int sl = 0; sl < slices; ++sl) {
+          float lo = cLo + cSpan * static_cast<float>(sl) / static_cast<float>(slices);
+          float hi = cLo + cSpan * static_cast<float>(sl + 1) / static_cast<float>(slices);
+          size_t b0 = static_cast<size_t>(
+              std::lower_bound(cand.begin(), cand.end(), lo,
+                               [](const GreyCandidate &a, float v) { return a.tone < v; }) -
+              cand.begin());
+          size_t b1 = static_cast<size_t>(
+              std::upper_bound(cand.begin(), cand.end(), hi,
+                               [](float v, const GreyCandidate &a) { return v < a.tone; }) -
+              cand.begin());
+          if (b1 <= b0) continue;
+          size_t take = std::max<size_t>(1, (b1 - b0) / 4);
+          std::nth_element(cand.begin() + b0, cand.begin() + b0 + take - 1, cand.begin() + b1,
+                           [](const GreyCandidate &a, const GreyCandidate &b) { return a.chroma < b.chroma; });
+          keep.insert(keep.end(), cand.begin() + b0, cand.begin() + b0 + take);
+        }
+      } else {
+        for (int sl = 0; sl < slices; ++sl) {
+          size_t b0 = cand.size() * sl / slices, b1 = cand.size() * (sl + 1) / slices;
+          if (b1 <= b0) continue;
+          size_t take = std::max<size_t>(1, (b1 - b0) / 4);
+          std::nth_element(cand.begin() + b0, cand.begin() + b0 + take - 1, cand.begin() + b1,
+                           [](const GreyCandidate &a, const GreyCandidate &b) { return a.chroma < b.chroma; });
+          keep.insert(keep.end(), cand.begin() + b0, cand.begin() + b0 + take);
+        }
       }
       // Tone slices with no real neutral in them (deep shadows of a coloured
       // set, saturated highlights) must not lend their least-coloured pixel
@@ -1048,18 +1171,52 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
       if (keep.size() < 128) break;
       std::sort(keep.begin(), keep.end(),
                 [](const GreyCandidate &a, const GreyCandidate &b) { return a.tone < b.tone; });
-      for (int li = 0; li < kLadder; ++li) {
-        size_t b0 = static_cast<size_t>(ladderLo[li] * keep.size());
-        size_t b1 = std::min(keep.size(), std::max(b0 + 1, static_cast<size_t>(ladderHi[li] * keep.size())));
-        b0 = std::min(b0, b1 - 1);
-        std::vector<float> ch[3];
-        for (size_t k = b0; k < b1; ++k) {
-          const Sample &sp = samples[keep[k].index];
-          ch[0].push_back(sp.dR);
-          ch[1].push_back(sp.dG);
-          ch[2].push_back(sp.dB);
+      if (skewedTone) {
+        const float kLo = keep[static_cast<size_t>(0.002 * static_cast<double>(keep.size() - 1))].tone;
+        const float kHi = keep[static_cast<size_t>(0.995 * static_cast<double>(keep.size() - 1))].tone;
+        const float khw = std::max(0.03f, (kHi - kLo) / 14.0f);
+        for (int li = 0; li < kLadder; ++li) {
+          float tc = kLo + (kHi - kLo) * (static_cast<float>(li) / static_cast<float>(kLadder - 1));
+          size_t b0 = static_cast<size_t>(
+              std::lower_bound(keep.begin(), keep.end(), tc - khw,
+                               [](const GreyCandidate &a, float v) { return a.tone < v; }) -
+              keep.begin());
+          size_t b1 = static_cast<size_t>(
+              std::upper_bound(keep.begin(), keep.end(), tc + khw,
+                               [](float v, const GreyCandidate &a) { return v < a.tone; }) -
+              keep.begin());
+          if (b1 - b0 < 8) {
+            size_t mid = static_cast<size_t>(
+                std::lower_bound(keep.begin(), keep.end(), tc,
+                                 [](const GreyCandidate &a, float v) { return a.tone < v; }) -
+                keep.begin());
+            b0 = mid > 8 ? mid - 8 : 0;
+            b1 = std::min(keep.size(), b0 + 16);
+            if (b1 > b0 && b1 - b0 < 16 && b1 == keep.size()) b0 = b1 > 16 ? b1 - 16 : 0;
+          }
+          std::vector<float> ch[3];
+          for (size_t k = b0; k < b1; ++k) {
+            const Sample &sp = samples[keep[k].index];
+            ch[0].push_back(sp.dR);
+            ch[1].push_back(sp.dG);
+            ch[2].push_back(sp.dB);
+          }
+          for (int c = 0; c < 3; ++c) ladder[li][c] = quantileOf(ch[c], 0.50);
         }
-        for (int c = 0; c < 3; ++c) ladder[li][c] = quantileOf(ch[c], 0.50);
+      } else {
+        for (int li = 0; li < kLadder; ++li) {
+          size_t b0 = static_cast<size_t>(ladderLo[li] * keep.size());
+          size_t b1 = std::min(keep.size(), std::max(b0 + 1, static_cast<size_t>(ladderHi[li] * keep.size())));
+          b0 = std::min(b0, b1 - 1);
+          std::vector<float> ch[3];
+          for (size_t k = b0; k < b1; ++k) {
+            const Sample &sp = samples[keep[k].index];
+            ch[0].push_back(sp.dR);
+            ch[1].push_back(sp.dG);
+            ch[2].push_back(sp.dB);
+          }
+          for (int c = 0; c < 3; ++c) ladder[li][c] = quantileOf(ch[c], 0.50);
+        }
       }
       for (int c = 0; c < 3; ++c) result.baseOffset[c] = ladder[0][c] - ladder[0][anchor];
       solveCurves();

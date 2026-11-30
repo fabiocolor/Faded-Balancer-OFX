@@ -246,6 +246,162 @@ int main() {
              std::max(std::abs(dRG), std::abs(dBG)));
     }
   }
+  // High-key / sky-majority faded frame (78% bright sky/background + 22%
+  // darker subject with scene colours): single-frame analysis must still
+  // recover the dye fade instead of collapsing its IQR to the bright plateau,
+  // while an unfaded high-key neutral frame must still remain untouched.
+  {
+    std::vector<Sample> highKeyFaded, highKeyNeutral;
+    for (int i = 0; i < 15000; ++i) {
+      float r0, g0, b0;
+      if (i % 100 < 78) {
+        float t = 0.68f + 0.06f * rnd();
+        r0 = g0 = b0 = t;
+      } else if (i % 5 < 2) {
+        float t = 0.07f + 0.55f * rnd();
+        r0 = g0 = b0 = t;
+      } else {
+        const float *c = colours[i % 6];
+        float k = 0.15f + 0.60f * rnd();
+        r0 = c[0] * k; g0 = c[1] * k; b0 = c[2] * k;
+      }
+      float fr = densityToIntensity(fadeDensity(intensityToDensity(r0), 0));
+      float fg = densityToIntensity(fadeDensity(intensityToDensity(g0), 1));
+      float fb = densityToIntensity(fadeDensity(intensityToDensity(b0), 2));
+      highKeyFaded.push_back({fr, fg, fb, intensityToDensity(fr),
+                              intensityToDensity(fg), intensityToDensity(fb)});
+      highKeyNeutral.push_back({r0, g0, b0, intensityToDensity(r0),
+                                intensityToDensity(g0), intensityToDensity(b0)});
+    }
+    SolverInputs hk = in;
+    hk.framesSampled = 1;
+    hk.toneCurve = true;
+    SolverResult fRes = solveOpticalDensity(highKeyFaded, noise, hk);
+    expect(fRes.detected && fRes.tone.on, "high-key faded single frame solved", fRes.dyeHealth[0]);
+    UnfadeSettings fSet;
+    fSet.tone = fRes.tone;
+    fSet.tone.limit = 0.0f;
+    float mr = densityToIntensity(fadeDensity(intensityToDensity(0.25f), 0));
+    float mg = densityToIntensity(fadeDensity(intensityToDensity(0.25f), 1));
+    float mb = densityToIntensity(fadeDensity(intensityToDensity(0.25f), 2));
+    applyDensityUnfade(fSet, mr, mg, mb);
+    expect(std::abs(intensityToDensity(mr) - intensityToDensity(mg)) < 0.05f,
+           "high-key faded midtone R-G neutral",
+           intensityToDensity(mr) - intensityToDensity(mg));
+    SolverResult nRes = solveOpticalDensity(highKeyNeutral, noise, hk);
+    expect(!nRes.detected, "high-key balanced frame stays untouched", nRes.detected);
+  }
+
+  // Low-key / dark night exterior faded frame (88% dark shadows + 4% bright
+  // practical highlights + 8% midtone colours): single-shot analysis must
+  // capture the highlight tail in the tone ladder instead of freezing a huge
+  // shadow offset above a dark white point (which would crush lights green),
+  // while an unfaded dark night frame must remain untouched.
+  {
+    std::vector<Sample> darkFaded, darkNeutral;
+    for (int i = 0; i < 15000; ++i) {
+      float r0, g0, b0;
+      int m = i % 100;
+      if (m < 88) {
+        float t = 0.06f + 0.07f * rnd();
+        r0 = g0 = b0 = t;
+      } else if (m < 92) {
+        float t = 0.30f + 0.50f * rnd();
+        r0 = g0 = b0 = t;
+      } else {
+        const float *c = colours[i % 6];
+        float k = 0.12f + 0.35f * rnd();
+        r0 = c[0] * k; g0 = c[1] * k; b0 = c[2] * k;
+      }
+      float fr = densityToIntensity(fadeDensity(intensityToDensity(r0), 0));
+      float fg = densityToIntensity(fadeDensity(intensityToDensity(g0), 1));
+      float fb = densityToIntensity(fadeDensity(intensityToDensity(b0), 2));
+      darkFaded.push_back({fr, fg, fb, intensityToDensity(fr),
+                           intensityToDensity(fg), intensityToDensity(fb)});
+      darkNeutral.push_back({r0, g0, b0, intensityToDensity(r0),
+                             intensityToDensity(g0), intensityToDensity(b0)});
+    }
+    SolverInputs dk = in;
+    dk.framesSampled = 1;
+    dk.toneCurve = true;
+    SolverResult fRes = solveOpticalDensity(darkFaded, noise, dk);
+    expect(fRes.detected && fRes.tone.on, "low-key dark faded single frame solved", fRes.dyeHealth[0]);
+    expect(fRes.tone.white < 0.35f, "low-key dark tone.white reaches highlights", fRes.tone.white);
+    UnfadeSettings fSet;
+    fSet.tone = fRes.tone;
+    fSet.tone.limit = 0.0f;
+    float hr = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 0));
+    float hg = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 1));
+    float hb = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 2));
+    applyDensityUnfade(fSet, hr, hg, hb);
+    expect(std::abs(intensityToDensity(hr) - intensityToDensity(hg)) < 0.06f,
+           "low-key dark faded highlight R-G neutral",
+           intensityToDensity(hr) - intensityToDensity(hg));
+    SolverResult nRes = solveOpticalDensity(darkNeutral, noise, dk);
+    expect(!nRes.detected, "low-key dark balanced frame stays untouched", nRes.detected);
+  }
+
+  // Nested pillarbox + faded film-base letterbox (e.g. a 4:3 archival scan of a
+  // scope print inside a 16:9 1920x1080 timeline): gatherFrameSamples must crop
+  // both the black pillarboxes and the red-stained letterbox bars so they do
+  // not skew the white-point offset or collapse dark shots.
+  {
+    const int W = 480, H = 270;
+    const int pxL = 62, pxR = W - 62;  // 13% black pillarboxes each side
+    const int pyT = 42, pyB = H - 42;  // 15.5% faded-red letterbox bars each side
+    auto readNested = [&](int x, int y, float rgba[4]) -> bool {
+      rgba[3] = 1.0f;
+      if (x < pxL || x >= pxR) {
+        rgba[0] = rgba[1] = rgba[2] = 0.0f;
+        return true;
+      }
+      if (y < pyT || y >= pyB) {
+        // Lifted red-stained film base in the letterbox bars (luma ~0.068).
+        rgba[0] = 0.14f; rgba[1] = 0.05f; rgba[2] = 0.04f;
+        return true;
+      }
+      const float u = float(x - pxL) / float(pxR - pxL);
+      const float v = float(y - pyT) / float(pyB - pyT);
+      float r0, g0, b0;
+      if (((x + y) % 5) < 3) {
+        float t = 0.08f + 0.72f * (0.5f * u + 0.5f * v);
+        r0 = g0 = b0 = t;
+      } else {
+        const float *c = colours[(x * 7 + y * 13) % 6];
+        float k = 0.15f + 0.55f * v;
+        r0 = c[0] * k; g0 = c[1] * k; b0 = c[2] * k;
+      }
+      rgba[0] = densityToIntensity(fadeDensity(intensityToDensity(r0), 0));
+      rgba[1] = densityToIntensity(fadeDensity(intensityToDensity(g0), 1));
+      rgba[2] = densityToIntensity(fadeDensity(intensityToDensity(b0), 2));
+      return true;
+    };
+    std::vector<Sample> nestedSamples;
+    NoiseAccumulator nestedNoise;
+    expect(gatherFrameSamples(readNested, 0, 0, W, H, false, 12000, nestedSamples, nestedNoise),
+           "nested pillarbox+letterbox gather succeeded", double(nestedSamples.size()));
+    int leakedBarPixels = 0;
+    for (const auto &s : nestedSamples) {
+      if (std::abs(s.r - 0.14f) < 1e-4f && std::abs(s.g - 0.05f) < 1e-4f && std::abs(s.b - 0.04f) < 1e-4f)
+        leakedBarPixels++;
+    }
+    expect(leakedBarPixels == 0, "nested letterbox red-base bar pixels excluded", leakedBarPixels);
+    SolverInputs ni = in;
+    ni.framesSampled = 1;
+    ni.toneCurve = true;
+    SolverResult nRes = solveOpticalDensity(nestedSamples, nestedNoise, ni);
+    expect(nRes.detected && nRes.tone.on, "nested pillarbox+letterbox solved", nRes.dyeHealth[0]);
+    UnfadeSettings nSet;
+    nSet.tone = nRes.tone;
+    nSet.tone.limit = 0.0f;
+    float wr = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 0));
+    float wg = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 1));
+    float wb = densityToIntensity(fadeDensity(intensityToDensity(0.65f), 2));
+    applyDensityUnfade(nSet, wr, wg, wb);
+    expect(std::abs(wr - wg) < 0.05f && std::abs(wb - wg) < 0.05f,
+           "nested pillarbox+letterbox highlight neutral", std::max(std::abs(wr - wg), std::abs(wb - wg)));
+  }
+
   // Disagreement is zero for identical solutions and grows with a cast.
   {
     UnfadeSettings a;

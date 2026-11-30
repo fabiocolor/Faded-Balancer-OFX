@@ -26,22 +26,56 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install CUDA Toolkit (nvcc + cudart + OpenCL)
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.6.3'
+          method: 'network'
+          sub-packages: '["nvcc", "cudart", "opencl"]'
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Configure CMake
         shell: pwsh
         run: |
-          cmake -S . -B build_unified -A x64 -DUSE_UNIFIED=ON -DENABLE_LOGGING_BY_DEFAULT=OFF
+          cmake -S . -B build_unified -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DUSE_UNIFIED=ON `
+            -DENABLE_LOGGING_BY_DEFAULT=OFF `
+            -DCMAKE_CUDA_ARCHITECTURES=all-major
 
       - name: Build (Release)
         shell: pwsh
         run: |
-          cmake --build build_unified --config Release --parallel
+          cmake --build build_unified --parallel
 
-      - name: Validate built plugin
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build_unified -R "density_solver|reference_match|reel_memory" --output-on-failure
+
+      - name: Validate built plugin (CUDA + OpenCL + CPU)
         shell: pwsh
         run: |
           $plugin = "build_unified/FadedBalancerPro.ofx.bundle/Contents/Win64/FadedBalancerPro.ofx"
+          $opencl = "build_unified/FadedBalancerPro.ofx.bundle/Contents/Win64/FadedBalancerOpenCL.cl"
           if (-not (Test-Path $plugin)) {
             throw "Expected plugin binary not found at $plugin"
+          }
+          if (-not (Test-Path $opencl)) {
+            throw "Expected OpenCL kernel resource not found at $opencl"
+          }
+          $cache = Get-Content "build_unified/CMakeCache.txt" -Raw
+          if ($cache -notmatch 'CUDAToolkit_FOUND:INTERNAL=TRUE|CMAKE_CUDA_COMPILER:FILEPATH=.+nvcc') {
+            throw "CUDA support was not enabled in the Windows release build"
+          }
+          $deps = (& dumpbin /DEPENDENTS $plugin | Out-String)
+          Write-Host $deps
+          if ($deps -match 'cudart64_') {
+            throw "cudart must be statically linked for plug-and-play Windows installs"
           }
 
       - name: Select packaging mode
@@ -82,7 +116,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $ver = if ($tag -match '^v(.+)$') { $Matches[1] } else { $tag }
+          $ver = if ($tag -match '^v(.+)$') { $Matches[1] } else { "1.9.0" }
           $isccInPath = Get-Command iscc -ErrorAction SilentlyContinue
           if ($isccInPath) {
             & $isccInPath.Source "/DMyAppVersion=$ver" "packaging/windows/FadedBalancerPro.iss"

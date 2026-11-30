@@ -1,5 +1,6 @@
 #include "FadedBalancerPicker.h"
 #include "FadedBalancerReferenceSampling.h"
+#include "FadedBalancerShotGrade.h"
 #include "ofxCore.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -10,6 +11,57 @@
 int main() {
   using fbmatch::RGB;
   const fbdensity::UnfadeSettings identity{};  // Auto Balance off
+  // An ungraded DIAMANT range reopens with two missing RGB triples.
+  {
+    auto s = identity;
+    std::fill_n(s.gain, 3, 0.f);
+    std::fill_n(s.gamma, 3, 0.f);
+    fbshot::restoreMissingDensityMultipliers(s);
+    assert(fbdensity::isIdentity(s));
+    s.gamma[1] = .8f;
+    std::fill_n(s.gain, 3, 0.f);
+    fbshot::restoreMissingDensityMultipliers(s);
+    assert(s.gain[1] == 1.f && s.gamma[1] == .8f && !fbdensity::isIdentity(s));
+  }
+  // DustBuster reopens only values the operator entered into its inspector.
+  // Both pasted formats must reconstruct the fit without source media or a cache.
+  {
+    fbdensity::SolverResult r;
+    r.detected = true;
+    r.tone.on = 1;
+    r.tone.warm[1] = -9.125f;
+    r.tone.tint[3] = 6.75f;
+    r.dyeHealth[2] = .8;
+    const auto saved = fbshot::encode(fbshot::fromSolve(r));
+    const auto b = fbshot::readBalance(saved);
+    assert(b.density.tone.on && b.density.tone.warm[1] == -9.125f);
+    assert(b.density.tone.tint[3] == 6.75f && b.health[2] == .8f);
+    r.tone.on = 0;
+    r.dyeGain[0] = 1.6;
+    r.midGamma[2] = .95;
+    const auto legacy = fbshot::readBalance(fbshot::encode(fbshot::fromSolve(r)));
+    assert(!legacy.density.tone.on && legacy.density.gain[0] == 1.6f && legacy.density.gamma[2] == .95f);
+
+    fbmatch::WholeFrameFit fit{};
+    fit.gains[0] = 1.3f; fit.gains[1] = .8f; fit.shifts[1] = -.055f;
+    ReferenceMatch m{};
+    fbshot::readMatch(fbshot::encode(fit), m);
+    assert(!m.hueOn && m.scaleRed == 1.3f && m.offsetBlue == -.055f);
+    fit.hue.valid = true; fit.hue.rot[5] = .4f; fit.hue.sat[7] = 1.25f;
+    auto text = fbshot::encode(fit);
+    fbshot::readMatch(text, m);
+    assert(m.hueOn && std::abs(m.hueRot[5] - .4f) < .0001f && m.hueSat[7] == 1.25f);
+    for (const auto &bad : {saved, text + "x", text.substr(0, text.rfind(';')), std::string("FB-M1 nan 1 0 0 -")}) {
+      bool rejected = false;
+      try { fbshot::readMatch(bad, m); } catch (const std::runtime_error &) { rejected = true; }
+      assert(rejected);
+    }
+    for (const auto &bad : {text, saved + " 0", std::string("FB-B1 1 0 2")}) {
+      bool rejected = false;
+      try { fbshot::readBalance(bad); } catch (const std::runtime_error &) { rejected = true; }
+      assert(rejected);
+    }
+  }
   RGB source{.48f, .28f, .36f}, to{.65f, .21f, .18f};
   const float y = fbmatch::luma(source);
   auto makePatch = [&](const RGB &from, const RGB &target, float width) {
@@ -266,5 +318,120 @@ int main() {
                                       skin[0], skin[1], skin[2], skin[0],
                                       skin[1], skin[2]);
     assert(onSkin.r > skin[0]);
+  }
+
+  // Frame-wide spread expansion on single point pick: clicking one bright
+  // cheek still measures wide toneRange covering shadowed skin across the frame.
+  {
+    auto skinScene = [](int x, int y, RGB &v) {
+      if (x < 60) {
+        const float shade = .18f + .65f * (float(y) / 99.f);
+        v = {0.74f * shade, 0.56f * shade, 0.48f * shade};
+      } else {
+        v = {0.22f, 0.36f, 0.55f};
+      }
+      return true;
+    };
+    const RGB brightCheek{0.74f * 0.78f, 0.56f * 0.78f, 0.48f * 0.78f};
+    const auto exp = fbmatch::expandSampleFromFrame(100, 100, skinScene, identity, brightCheek);
+    assert(exp.matchedCount > 500 && exp.toneRange >= 1.35f && exp.range >= .12f);
+  }
+
+  // Standalone auto-detection of built-in materials (skin, foliage, blue sky)
+  // without requiring a manual point pick, and fail-closed when absent.
+  {
+    auto portraitOutdoors = [](int x, int y, RGB &v) {
+      if (y > 65) v = {0.32f, 0.48f, 0.72f};       // blue sky
+      else if (x < 40) v = {0.26f, 0.42f, 0.22f};  // foliage
+      else if (x < 75) {
+        const float sh = .35f + .5f * (float(y) / 65.f);
+        v = {0.72f * sh, 0.54f * sh, 0.44f * sh};  // skin
+      } else {
+        v = {0.42f, 0.42f, 0.42f};                 // neutral wall
+      }
+      return true;
+    };
+    const auto skinDet = fbmatch::autoDetectMemoryColour(100, 100, portraitOutdoors, identity, 1);
+    const auto foliageDet = fbmatch::autoDetectMemoryColour(100, 100, portraitOutdoors, identity, 5);
+    const auto skyDet = fbmatch::autoDetectMemoryColour(100, 100, portraitOutdoors, identity, 7);
+    const auto fireDet = fbmatch::autoDetectMemoryColour(100, 100, portraitOutdoors, identity, 9);
+    assert(skinDet.found && skinDet.medianBalanced[0] > skinDet.medianBalanced[1] && skinDet.toneRange >= 1.5f);
+    assert(foliageDet.found && foliageDet.medianBalanced[1] > foliageDet.medianBalanced[0]);
+    assert(skyDet.found && skyDet.medianBalanced[2] > skyDet.medianBalanced[0]);
+    assert(!fireDet.found);  // fail closed: no fire in scene
+  }
+
+  // Full-reference 12-sector hue & saturation calibration (color chart /
+  // partial hues): guides surviving shifted hues toward reference targets,
+  // leaves missing hues safe, preserves neutrals & luminance, and round-trips
+  // through serialization.
+  {
+    // Reference chart: 4 distinct hues (red, green, blue, yellow) + neutral grey.
+    // Source: same hues rotated slightly and desaturated (simulating faded film),
+    // missing magenta/cyan sectors to verify partial-hue handling.
+    auto refChart = [](int x, int y, RGB &v) {
+      if (y < 20) v = {0.5f, 0.5f, 0.5f};
+      else if (x < 25) v = {0.72f, 0.26f, 0.24f};   // red
+      else if (x < 50) v = {0.26f, 0.62f, 0.28f};   // green
+      else if (x < 75) v = {0.24f, 0.34f, 0.72f};   // blue
+      else v = {0.74f, 0.68f, 0.24f};               // yellow
+      return true;
+    };
+    auto fadedSrc = [](int x, int y, RGB &v) {
+      if (y < 20) v = {0.5f, 0.5f, 0.5f};
+      else if (x < 25) v = {0.58f, 0.38f, 0.30f};   // faded orange-red
+      else if (x < 50) v = {0.34f, 0.50f, 0.40f};   // faded cyan-green
+      else if (x < 75) v = {0.36f, 0.40f, 0.54f};   // faded blue
+      else v = {0.58f, 0.52f, 0.34f};               // faded yellow
+      return true;
+    };
+    const auto cal = fbmatch::solveReferenceHueCalibration(
+        100, 100, fadedSrc, identity, 100, 100, refChart);
+    assert(cal.valid && cal.matchedSectors >= 4);
+    const std::string encoded = fbmatch::formatHueCalibration(cal);
+    ReferenceMatch rm{};
+    rm.mix = 1.f;
+    rm.palette = 1.f;
+    assert(fbmatch::parseHueCalibration(encoded, rm.hueRot, rm.hueSat));
+    rm.hueOn = 1;
+    // Neutral grey must stay strictly neutral.
+    auto greyOut = applyReferenceMatch(&rm, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f);
+    assert(std::abs(greyOut.r - .5f) < 1e-5f && std::abs(greyOut.g - .5f) < 1e-5f &&
+           std::abs(greyOut.b - .5f) < 1e-5f);
+    // Faded red must gain red chroma and move closer to the reference chart red
+    // while keeping Rec.709 luminance intact.
+    RGB fr{0.58f, 0.38f, 0.30f};
+    const float fy = fbmatch::luma(fr);
+    auto redOut = applyReferenceMatch(&rm, fr[0], fr[2], fy, fr[0], fr[1], fr[2], fr[0], fr[1], fr[2]);
+    assert(redOut.r > fr[0]);
+    assert(std::abs(fbmatch::luma({redOut.r, redOut.g, redOut.b}) - fy) < 1e-4f);
+
+    // Unaligned vivid chart applied to a muted different scene must stay
+    // conservatively damped (no 3x neon blow-out, dark shadow grain protected).
+    auto mutedScene = [](int x, int y, RGB &v) {
+      if (y < 40) v = {0.42f, 0.42f, 0.41f};       // neutral wall
+      else if (x < 50) v = {0.50f, 0.38f, 0.34f};  // muted warm coat/skin
+      else v = {0.32f, 0.40f, 0.46f};              // muted blue-grey
+      return true;
+    };
+    const auto unalignedCal = fbmatch::solveReferenceHueCalibration(
+        100, 100, mutedScene, identity, 100, 100, refChart);
+    assert(unalignedCal.valid && !unalignedCal.aligned);
+    for (int s = 0; s < 12; ++s) {
+      assert(unalignedCal.sat[s] >= 0.70f && unalignedCal.sat[s] <= 1.56f);
+      assert(std::abs(unalignedCal.rot[s]) <= 0.27f);
+    }
+    // Deep shadow chromatic noise must not be amplified by saturation boost.
+    ReferenceMatch rmBoost{};
+    rmBoost.mix = 1.f;
+    rmBoost.palette = 1.f;
+    rmBoost.hueOn = 1;
+    for (int s = 0; s < 12; ++s) { rmBoost.hueRot[s] = 0.f; rmBoost.hueSat[s] = 2.5f; }
+    RGB darkNoise{0.015f, 0.015f, 0.025f};
+    auto darkOut = applyReferenceMatch(&rmBoost, darkNoise[0], darkNoise[2],
+                                       fbmatch::luma(darkNoise), darkNoise[0],
+                                       darkNoise[1], darkNoise[2], darkNoise[0],
+                                       darkNoise[1], darkNoise[2]);
+    assert(std::abs(darkOut.b - darkNoise[2]) < 1e-4f);
   }
 }

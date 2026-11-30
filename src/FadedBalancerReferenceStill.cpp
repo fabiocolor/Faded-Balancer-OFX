@@ -1,10 +1,19 @@
 #include "FadedBalancerReferenceSampling.h"
 #include <cstdio>
-#include <filesystem>
 #include <iomanip>
 #include <locale>
 #include <memory>
 #include <sstream>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 // stb_image 2.34, upstream 6b5799bae8a1fe3792691ef4b72ae26434c3e799.
 // Decode only the two file formats exposed by the still picker.
@@ -16,10 +25,35 @@
 #include "../deps/stb/stb_image.h"
 
 namespace fbmatch {
+namespace {
+
+// Avoid std::filesystem in the OFX shared library (Linux Resolve libProResRAW
+// exports an incompatible std::filesystem::__cxx11::path ABI).
+std::string pathExtension(const std::string &path) {
+  const auto sep = path.find_last_of("/\\");
+  const size_t baseStart = (sep == std::string::npos) ? 0 : sep + 1;
+  const auto dot = path.rfind('.');
+  if (dot == std::string::npos || dot <= baseStart)
+    return {};
+  return path.substr(dot);
+}
+
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string &s) {
+  if (s.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring out(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+  return out;
+}
+#endif
+
+} // namespace
+
 void saveCube(const std::string &name, const ReferenceMatch &match,
               const fbdensity::UnfadeSettings &density) {
-  const auto path = std::filesystem::u8path(name);
-  if (path.extension() != ".cube")
+  if (pathExtension(name) != ".cube")
     throw std::runtime_error("Choose a new file with a .cube extension.");
   std::ostringstream text;
   text.imbue(std::locale::classic());
@@ -40,23 +74,28 @@ void saveCube(const std::string &name, const ReferenceMatch &match,
       }
   auto data = text.str();
 #ifdef _WIN32
-  FILE *file = _wfopen(path.c_str(), L"wbx");
+  const std::wstring wpath = utf8ToWide(name);
+  FILE *file = wpath.empty() ? nullptr : _wfopen(wpath.c_str(), L"wbx");
 #else
-  FILE *file = fopen(path.c_str(), "wbx");
+  FILE *file = fopen(name.c_str(), "wbx");
 #endif
   if (!file)
     throw std::runtime_error("Choose a new, writable .cube filename.");
   bool written = fwrite(data.data(), 1, data.size(), file) == data.size();
   if (fclose(file) != 0 || !written) {
-    std::error_code error;
-    std::filesystem::remove(path, error);
+#ifdef _WIN32
+    if (!wpath.empty()) _wremove(wpath.c_str());
+#else
+    std::remove(name.c_str());
+#endif
     throw std::runtime_error("Could not finish writing the LUT.");
   }
 }
 
 Still::Still(const std::string &path) {
 #ifdef _WIN32
-  FILE *raw = _wfopen(std::filesystem::u8path(path).c_str(), L"rb");
+  const std::wstring wpath = utf8ToWide(path);
+  FILE *raw = wpath.empty() ? nullptr : _wfopen(wpath.c_str(), L"rb");
 #else
   FILE *raw = fopen(path.c_str(), "rb");
 #endif
