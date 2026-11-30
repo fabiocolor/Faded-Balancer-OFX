@@ -20,13 +20,92 @@ class Controls {
   OFX::DoubleParam *mix, *amount;
   OFX::BooleanParam *enabled, *coverage;
   OFX::Double2DParam *scale, *offset;
+  OFX::StringParam *hueCurve = nullptr;
+  OFX::StringParam *shotMatch = nullptr;
   OFX::BooleanParam *keepOthers;
   OFX::IntParam *keepCount;
   std::array<OFX::RGBParam *, 8> keep;
   std::function<fbdensity::UnfadeSettings(double)> density;
+  bool patchAutoDetected[4] = {false, false, false, false};
+  int patchAutoFamily[4] = {-1, -1, -1, -1};
+  mutable PluginMutex stillMutex;
+  mutable std::string cachedStillPath;
+  mutable std::shared_ptr<const Still> cachedStillImage;
+  mutable std::string chosenStillPath;
+  mutable std::string chosenCubePath;
+  mutable PluginMutex liveMatchMutex;
+  bool hasLiveMatch = false;
+  ReferenceMatch liveMatch{};
+  std::string liveMatchEncoded;
+  std::string liveMatchBaseText;
 
   fbdensity::UnfadeSettings densityAt(double time) const {
     return density ? density(time) : fbdensity::UnfadeSettings{};
+  }
+
+  static bool isDefaultSwatch(const RGB &c) {
+    return std::abs(c[0] - .5f) < 1e-4f && std::abs(c[1] - .5f) < 1e-4f &&
+           std::abs(c[2] - .5f) < 1e-4f;
+  }
+
+  static bool readHostPixel(OFX::Image &img, int x, int y, RGB &v) {
+    const auto bounds = img.getBounds();
+    float rgba[4];
+    if (!readHostPixelAsFloat(
+            img.getPixelAddress(bounds.x1 + x, bounds.y1 + y),
+            img.getPixelDepth(), img.getPixelComponents(), rgba) ||
+        !(rgba[3] > .01f))
+      return false;
+    v = {rgba[0], rgba[1], rgba[2]};
+    return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+  }
+
+  std::shared_ptr<const Still> loadStillCached(const std::string &path) const {
+    if (path.empty()) return {};
+    std::lock_guard<PluginMutex> lock(stillMutex);
+    if (cachedStillImage && cachedStillPath == path) return cachedStillImage;
+    auto loaded = std::make_shared<Still>(path);
+    cachedStillPath = path;
+    cachedStillImage = loaded;
+    return loaded;
+  }
+
+  void sampleAutoKeepColours(OFX::Clip *source, double time,
+                             const Key *excludeKey, float excludeRange,
+                             float excludeTone) {
+    if (!source) return;
+    try {
+      std::unique_ptr<OFX::Image> src(source->fetchImage(time));
+      if (!src) return;
+      const auto s = src->getBounds();
+      const int sw = s.x2 - s.x1, sh = s.y2 - s.y1;
+      if (sw < 1 || sh < 1) return;
+      const auto dens = densityAt(time);
+      auto readSource = [&](int x, int y, RGB &v) {
+        return readHostPixel(*src, x, y, v);
+      };
+      auto keepColours = sampleKeepColours(sw, sh, readSource, dens);
+      if (keepColours.empty()) return;
+      if (excludeKey) {
+        const float r = std::max(.05f, excludeRange);
+        const float tr = std::max(.35f, excludeTone);
+        keepColours.erase(
+            std::remove_if(keepColours.begin(), keepColours.end(),
+                           [&](const RGB &c) {
+                             const Key k = matchKey(c, dens);
+                             const float dr = (k.red - excludeKey->red) / r,
+                                         db = (k.blue - excludeKey->blue) / r,
+                                         dy = (k.luma - excludeKey->luma) / tr;
+                             return dr * dr + db * db + dy * dy < 1.5f * 1.5f;
+                           }),
+            keepColours.end());
+      }
+      for (size_t i = 0; i < keepColours.size() && i < keep.size(); ++i)
+        keep[i]->setValue(keepColours[i][0], keepColours[i][1],
+                          keepColours[i][2]);
+      keepCount->setValue(int(std::min(keepColours.size(), keep.size())));
+    } catch (...) {
+    }
   }
 
 public:
@@ -46,6 +125,7 @@ public:
     coverage = fx.fetchBooleanParam("matchCoverage");
     scale = fx.fetchDouble2DParam("frameMatchScale");
     offset = fx.fetchDouble2DParam("frameMatchOffset");
+    hueCurve = fx.fetchStringParam("frameMatchHueCurve");
     for (size_t i = 0; i < patches.size(); ++i) {
       std::string id = "matchPatch" + std::to_string(i + 1);
       patches[i] = {
@@ -61,22 +141,443 @@ public:
       keep[i] = fx.fetchRGBParam("matchKeep" + std::to_string(i + 1));
   }
 
+  void setShotMatch(OFX::StringParam *param) { shotMatch = param; }
+
+  void setLiveMatch(const WholeFrameFit &fit, double time) {
+    const std::string encoded = fbshot::encode(fit);
+    ReferenceMatch parsed{};
+    fbshot::readMatch(encoded, parsed);
+    std::string base;
+    if (shotMatch) shotMatch->getValueAtTime(time, base);
+    std::lock_guard<PluginMutex> lock(liveMatchMutex);
+    liveMatch = parsed;
+    liveMatchEncoded = encoded;
+    liveMatchBaseText = base;
+    hasLiveMatch = true;
+  }
+
+  void clearLiveMatch() {
+    std::lock_guard<PluginMutex> lock(liveMatchMutex);
+    hasLiveMatch = false;
+    liveMatchEncoded.clear();
+    liveMatchBaseText.clear();
+  }
+
+  std::string copyableMatchText(double time) const {
+    std::string saved;
+    if (shotMatch) shotMatch->getValueAtTime(time, saved);
+    {
+      std::lock_guard<PluginMutex> lock(liveMatchMutex);
+      if (hasLiveMatch && saved == liveMatchBaseText && !liveMatchEncoded.empty())
+        return liveMatchEncoded;
+    }
+    return saved;
+  }
+
+  static PluginMutex &sharedDialogMutex() {
+    static PluginMutex m;
+    return m;
+  }
+  static std::string &sharedChosenStillPath() {
+    static std::string s;
+    return s;
+  }
+  static std::string &sharedChosenCubePath() {
+    static std::string s;
+    return s;
+  }
+
+  void invalidateStillCache() {
+    std::lock_guard<PluginMutex> lock(stillMutex);
+    cachedStillPath.clear();
+    cachedStillImage.reset();
+  }
+
+  void setChosenStillPath(const std::string &path) {
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      chosenStillPath = path;
+      cachedStillPath.clear();
+      cachedStillImage.reset();
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      sharedChosenStillPath() = path;
+    }
+  }
+
+  void clearChosenStillPath() {
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      chosenStillPath.clear();
+      cachedStillPath.clear();
+      cachedStillImage.reset();
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      sharedChosenStillPath().clear();
+    }
+  }
+
+  std::string effectiveStillPath(double time) const {
+    std::string path;
+    effect.fetchStringParam("referenceFile")->getValueAtTime(time, path);
+    if (!path.empty()) return path;
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      if (!chosenStillPath.empty()) return chosenStillPath;
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      return sharedChosenStillPath();
+    }
+    return {};
+  }
+
+  void setChosenCubePath(const std::string &path) {
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      chosenCubePath = path;
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      sharedChosenCubePath() = path;
+    }
+  }
+
+  void clearChosenCubePath() {
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      chosenCubePath.clear();
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      sharedChosenCubePath().clear();
+    }
+  }
+
+  std::string effectiveCubePath(double time) const {
+    std::string path;
+    effect.fetchStringParam("referenceCubePath")->getValueAtTime(time, path);
+    if (!path.empty()) return path;
+    {
+      std::lock_guard<PluginMutex> lock(stillMutex);
+      if (!chosenCubePath.empty()) return chosenCubePath;
+    }
+    if (shotMatch) {
+      std::lock_guard<PluginMutex> slock(sharedDialogMutex());
+      return sharedChosenCubePath();
+    }
+    return {};
+  }
+
+  // Auto-detect the selected built-in material (skin, foliage, sky, etc.)
+  // directly from the balanced frame so targeted matching works standalone
+  // without requiring a manual point pick.
+  void autoDetectPatch(int patchIndex, OFX::Clip *source, double time,
+                       bool explicitTrigger = true) {
+    if (patchIndex < 0 || patchIndex >= int(patches.size())) return;
+    auto &p = patches[size_t(patchIndex)];
+    auto *status = effect.fetchStringParam("referenceStatus");
+    int choice = 0;
+    p.preset->getValue(choice);
+    if (choice <= 0) {
+      status->setValue("Choose a Skin or material Target Preset first, then press Find Colour Again.");
+      return;
+    }
+    if (!source) {
+      status->setValue("Source frame is unavailable for auto-detection.");
+      return;
+    }
+    int encoding = 0;
+    effect.fetchChoiceParam("referenceEncoding")->getValue(encoding);
+    const auto &mc = memoryColours()[size_t(choice - 1)];
+    const RGB target = memoryColour(choice - 1, encoding == 1);
+    const int family = mc.skin ? 0 : choice;
+    try {
+      std::unique_ptr<OFX::Image> src(source->fetchImage(time));
+      if (!src) {
+        status->setValue("Source frame is unavailable for auto-detection.");
+        return;
+      }
+      const auto s = src->getBounds();
+      const int sw = s.x2 - s.x1, sh = s.y2 - s.y1;
+      if (sw < 1 || sh < 1) {
+        status->setValue("Source frame is empty.");
+        return;
+      }
+      const auto dens = densityAt(time);
+      auto readSource = [&](int x, int y, RGB &v) {
+        return readHostPixel(*src, x, y, v);
+      };
+      const AutoDetectSample det =
+          autoDetectMemoryColour(sw, sh, readSource, dens, choice - 1);
+      effect.beginEditBlock("Auto-detect target colour");
+      p.to->setValue(target[0], target[1], target[2]);
+      if (!det.found) {
+        p.width->setValue(mc.range);
+        if (patchAutoDetected[patchIndex] || explicitTrigger)
+          p.mode->setValue(0);
+        effect.endEditBlock();
+        status->setValue("No " + std::string(mc.name) +
+                         " pixels detected automatically in this frame — try another frame or choose another target.");
+        return;
+      }
+      p.from->setValue(det.medianBalanced[0], det.medianBalanced[1], det.medianBalanced[2]);
+      p.width->setValue(det.range);
+      p.tone->setValue(det.toneRange);
+      p.mode->setValue(1);
+      const Key centre = targetKey(det.medianBalanced);
+      sampleAutoKeepColours(source, time, &centre, det.range, det.toneRange);
+      effect.endEditBlock();
+      patchAutoDetected[patchIndex] = true;
+      patchAutoFamily[patchIndex] = family;
+      char buf[220];
+      std::snprintf(buf, sizeof buf,
+                    "Auto-detected %s (%.1f%% of frame, range %.2f, tone %.1f). "
+                    "Check Show Affected Colours.",
+                    mc.name, det.coveragePct, det.range, det.toneRange);
+      status->setValue(buf);
+    } catch (const std::exception &e) {
+      status->setValue(std::string("Auto-detect failed: ") + e.what());
+    } catch (...) {
+      status->setValue("Auto-detect failed on this frame.");
+    }
+  }
+
   // A built-in target fills the Target swatch (in the reference encoding)
-  // and the material's usual colour range.
-  void applyTargetPreset(const std::string &patchId) {
+  // and auto-detects the material from the balanced frame when no manual
+  // Sample Colour has been picked (or when switching material families).
+  void applyTargetPreset(const std::string &patchId, OFX::Clip *source = nullptr,
+                         double time = 0.0) {
+    auto *status = effect.fetchStringParam("referenceStatus");
     for (size_t i = 0; i < patches.size(); ++i) {
       if ("matchPatch" + std::to_string(i + 1) != patchId) continue;
       auto &p = patches[i];
       int choice = 0;
       p.preset->getValue(choice);
-      if (choice <= 0) return;
+      if (choice <= 0) {
+        status->setValue("Patch " + std::to_string(i + 1) +
+                         ": using custom or reference Target Colour.");
+        return;
+      }
       int encoding = 0;
       effect.fetchChoiceParam("referenceEncoding")->getValue(encoding);
+      const auto &mc = memoryColours()[size_t(choice - 1)];
+      const int family = mc.skin ? 0 : choice;
+      const RGB from = colour(p.from, time);
+      const bool needsDetect =
+          isDefaultSwatch(from) ||
+          (patchAutoDetected[i] && patchAutoFamily[i] != family);
+      if (needsDetect && source) {
+        autoDetectPatch(int(i), source, time, false);
+        return;
+      }
       const RGB t = memoryColour(choice - 1, encoding == 1);
+      const bool hasSource = !isDefaultSwatch(from);
       effect.beginEditBlock("Built-in target");
       p.to->setValue(t[0], t[1], t[2]);
-      p.width->setValue(memoryColours()[size_t(choice - 1)].range);
+      if (!patchAutoDetected[i]) {
+        double curW = 0.12;
+        p.width->getValue(curW);
+        if (curW < mc.range) p.width->setValue(mc.range);
+      }
+      if (hasSource) {
+        int curMode = 0;
+        p.mode->getValue(curMode);
+        if (curMode == 0) p.mode->setValue(1);
+        int kc = 0;
+        keepCount->getValue(kc);
+        if (kc == 0 && source) {
+          const Key fk = targetKey(from);
+          sampleAutoKeepColours(source, time, &fk,
+                                float(p.width->getValueAtTime(time)),
+                                float(p.tone->getValueAtTime(time)));
+        }
+      }
       effect.endEditBlock();
+      if (hasSource) {
+        status->setValue("Patch " + std::to_string(i + 1) + " active: guiding to " +
+                         mc.name + ". Toggle 'Show Affected Colours' to inspect.");
+      } else {
+        status->setValue("Target set to " + std::string(mc.name) +
+                         ". Press Find Colour Again on a representative frame.");
+      }
+    }
+  }
+
+  // Native eyedropper handler for Sample Colour: measures the frame-wide
+  // material spread around the picked colour so shadowed/highlighted skin or
+  // multiple faces stay bundled together, auto-samples keep colours, and
+  // activates matching as soon as a target is chosen.
+  void onSourceEdited(int patchIndex, OFX::Clip *source, double time) {
+    if (patchIndex < 0 || patchIndex >= int(patches.size())) return;
+    patchAutoDetected[patchIndex] = false;
+    patchAutoFamily[patchIndex] = -1;
+    auto &p = patches[size_t(patchIndex)];
+    auto *status = effect.fetchStringParam("referenceStatus");
+    const RGB from = colour(p.from, time);
+    const RGB to = colour(p.to, time);
+    int preset = 0, mode = 0;
+    p.preset->getValue(preset);
+    p.mode->getValue(mode);
+    const Key fk = targetKey(from);
+    ExpandedSample spread;
+    if (source) {
+      try {
+        std::unique_ptr<OFX::Image> src(source->fetchImage(time));
+        if (src) {
+          const auto s = src->getBounds();
+          const int sw = s.x2 - s.x1, sh = s.y2 - s.y1;
+          if (sw > 0 && sh > 0) {
+            const auto dens = densityAt(time);
+            auto readSource = [&](int x, int y, RGB &v) {
+              return readHostPixel(*src, x, y, v);
+            };
+            spread = expandSampleFromFrame(sw, sh, readSource, dens, from);
+          }
+        }
+      } catch (...) {
+      }
+    }
+    const bool hasTarget = preset > 0 || !isDefaultSwatch(to);
+    effect.beginEditBlock("Sample match colour");
+    p.width->setValue(spread.range);
+    p.tone->setValue(spread.toneRange);
+    sampleAutoKeepColours(source, time, &fk, spread.range, spread.toneRange);
+    if (mode == 0 && hasTarget) {
+      p.mode->setValue(1);
+      mode = 1;
+    }
+    effect.endEditBlock();
+    const std::string slotName = "Patch " + std::to_string(patchIndex + 1);
+    if (mode == 1) {
+      std::string targetName =
+          preset > 0 ? std::string(memoryColours()[size_t(preset - 1)].name)
+                     : std::string("Target Colour");
+      char buf[220];
+      std::snprintf(buf, sizeof buf,
+                    "%s active: matching to %s (auto spread: range %.2f, tone %.1f). "
+                    "Toggle 'Show Affected Colours' to inspect.",
+                    slotName.c_str(), targetName.c_str(), spread.range, spread.toneRange);
+      status->setValue(buf);
+    } else if (mode == 2) {
+      status->setValue(slotName + " active: protecting sampled colour from shifts.");
+    } else {
+      status->setValue(slotName +
+                       " sampled (wide tone coverage set). Now pick a Target Preset or Target Colour.");
+    }
+  }
+
+  // Native eyedropper handler for Target Colour: switches preset to Custom
+  // and activates matching when a Sample Colour has already been picked.
+  void onTargetEdited(int patchIndex, OFX::Clip *source, double time) {
+    if (patchIndex < 0 || patchIndex >= int(patches.size())) return;
+    auto &p = patches[size_t(patchIndex)];
+    auto *status = effect.fetchStringParam("referenceStatus");
+    const RGB from = colour(p.from, time);
+    const bool hasSource = !isDefaultSwatch(from);
+    int mode = 0;
+    p.mode->getValue(mode);
+    effect.beginEditBlock("Target match colour");
+    p.preset->setValue(0);
+    if (mode == 0 && hasSource) {
+      p.mode->setValue(1);
+      mode = 1;
+      int kc = 0;
+      keepCount->getValue(kc);
+      if (kc == 0 && source) {
+        const Key fk = targetKey(from);
+        sampleAutoKeepColours(source, time, &fk,
+                              float(p.width->getValueAtTime(time)),
+                              float(p.tone->getValueAtTime(time)));
+      }
+    }
+    effect.endEditBlock();
+    const std::string slotName = "Patch " + std::to_string(patchIndex + 1);
+    if (mode == 1) {
+      status->setValue(slotName + " active: matching Sample Colour to custom Target Colour.");
+    } else {
+      status->setValue("Custom Target Colour set. Now eyedropper 'Sample Colour' on the subject.");
+    }
+  }
+
+  // Render the loaded Reference Still (or connected Reference clip) into the
+  // right half [splitX..fullW) of a side-by-side picker view (bottom-up RGBA
+  // float rows matching OFX image memory). Works on every host/GPU without
+  // requiring an OpenGL viewer overlay.
+  bool fillReferenceSplitRightHalf(double time, int fullW, int fullH,
+                                   int splitX, std::vector<float> &rightRGBA,
+                                   int &rightW, std::string *errOut = nullptr) const {
+    rightW = fullW - splitX;
+    if (rightW <= 0 || fullH <= 0) return false;
+    try {
+      const std::string path = effectiveStillPath(time);
+      std::shared_ptr<const Still> still;
+      std::unique_ptr<OFX::Image> refImg;
+      if (!path.empty()) {
+        still = loadStillCached(path);
+      } else if (reference && reference->isConnected()) {
+        refImg.reset(reference->fetchImage(time));
+      }
+      if (!still && !refImg) {
+        if (errOut) *errOut = "Choose a Reference Still (PNG or JPEG) first.";
+        return false;
+      }
+      int encoding = 0;
+      effect.fetchChoiceParam("referenceEncoding")->getValue(encoding);
+      const bool linearize = (encoding == 1);
+      int rw = still ? still->width : (refImg->getBounds().x2 - refImg->getBounds().x1);
+      int rh = still ? still->height : (refImg->getBounds().y2 - refImg->getBounds().y1);
+      if (rw <= 0 || rh <= 0) return false;
+
+      // Aspect-fit the reference image inside [2..rightW) x [0..fullH).
+      const int dividerW = std::min(2, rightW);
+      const int availW = std::max(1, rightW - dividerW);
+      const double scale = std::min(double(availW) / double(rw),
+                                    double(fullH) / double(rh));
+      const int drawW = std::max(1, int(std::round(rw * scale)));
+      const int drawH = std::max(1, int(std::round(rh * scale)));
+      const int offX = dividerW + (availW - drawW) / 2;
+      const int offY = (fullH - drawH) / 2;
+
+      rightRGBA.assign(size_t(rightW) * size_t(fullH) * 4u, 0.0f);
+      for (int y = 0; y < fullH; ++y) {
+        float *rowPtr = rightRGBA.data() + size_t(y) * size_t(rightW) * 4u;
+        for (int c = 0; c < dividerW; ++c) {
+          rowPtr[c * 4 + 0] = 0.85f;
+          rowPtr[c * 4 + 1] = 0.85f;
+          rowPtr[c * 4 + 2] = 0.85f;
+          rowPtr[c * 4 + 3] = 1.0f;
+        }
+        const bool inY = (y >= offY && y < offY + drawH);
+        const int sy = inY ? std::clamp(int((double(y - offY) + 0.5) * rh / drawH), 0, rh - 1) : 0;
+        for (int c = dividerW; c < rightW; ++c) {
+          if (inY && c >= offX && c < offX + drawW) {
+            const int sx = std::clamp(int((double(c - offX) + 0.5) * rw / drawW), 0, rw - 1);
+            RGB px{0.04f, 0.04f, 0.04f};
+            bool ok = still ? still->read(sx, sy, linearize, px)
+                            : readHostPixel(*refImg, sx, sy, px);
+            if (!ok) px = {0.04f, 0.04f, 0.04f};
+            rowPtr[c * 4 + 0] = px[0];
+            rowPtr[c * 4 + 1] = px[1];
+            rowPtr[c * 4 + 2] = px[2];
+            rowPtr[c * 4 + 3] = 1.0f;
+          } else {
+            rowPtr[c * 4 + 0] = 0.04f;
+            rowPtr[c * 4 + 1] = 0.04f;
+            rowPtr[c * 4 + 2] = 0.04f;
+            rowPtr[c * 4 + 3] = 1.0f;
+          }
+        }
+      }
+      return true;
+    } catch (const std::exception &e) {
+      if (errOut) *errOut = e.what();
+      return false;
+    } catch (...) {
+      if (errOut) *errOut = "Could not load the reference still.";
+      return false;
     }
   }
   void refreshTargetPresets() {
@@ -106,6 +607,33 @@ public:
       out.offsetRed = float(x);
       out.offsetBlue = float(y);
       out.palette = float(amount->getValueAtTime(time));
+      if (hueCurve) {
+        std::string curveText;
+        hueCurve->getValueAtTime(time, curveText);
+        if (parseHueCalibration(curveText, out.hueRot, out.hueSat))
+          out.hueOn = 1;
+      }
+    }
+    if (shotMatch && enabled->getValueAtTime(time)) {
+      std::string text;
+      shotMatch->getValueAtTime(time, text);
+      bool usedLive = false;
+      {
+        std::lock_guard<PluginMutex> lock(liveMatchMutex);
+        if (hasLiveMatch && text == liveMatchBaseText) {
+          out.scaleRed = liveMatch.scaleRed;
+          out.scaleBlue = liveMatch.scaleBlue;
+          out.offsetRed = liveMatch.offsetRed;
+          out.offsetBlue = liveMatch.offsetBlue;
+          out.hueOn = liveMatch.hueOn;
+          if (liveMatch.hueOn) {
+            std::copy_n(liveMatch.hueRot, 12, out.hueRot);
+            std::copy_n(liveMatch.hueSat, 12, out.hueSat);
+          }
+          usedLive = true;
+        }
+      }
+      if (!usedLive && !text.empty()) fbshot::readMatch(text, out);
     }
     const auto dens = densityAt(time);
     float widthSum = 0;
@@ -115,7 +643,10 @@ public:
       p.mode->getValueAtTime(time, mode);
       if (!mode)
         continue;
-      Key from = matchKey(colour(p.from, time), dens);
+      // Source swatch stores the balanced colour directly (WYSIWYG with host
+      // viewer eyedroppers after Auto Balance), matching the kernel's balanced
+      // key without applying Auto Balance a second time.
+      Key from = targetKey(colour(p.from, time));
       Key to = targetKey(colour(p.to, time));
       float width = std::max(.005f, float(p.width->getValueAtTime(time)));
       float tone = std::max(.05f, float(p.tone->getValueAtTime(time)));
@@ -252,17 +783,26 @@ public:
     }
   }
 
-  void exportCube(double time) {
+  void exportCube(double time, bool promptIfEmpty = true) {
     auto *status = effect.fetchStringParam("referenceStatus");
     try {
-      std::string path;
-      effect.fetchStringParam("referenceCubePath")->getValueAtTime(time, path);
+      std::string path = effectiveCubePath(time);
+      if (path.empty() && promptIfEmpty) {
+        if (!fbfile::pickCubeSavePath("", path)) {
+          status->setValue("LUT export cancelled.");
+          return;
+        }
+        effect.fetchStringParam("referenceCubePath")->setValue(path);
+        setChosenCubePath(path);
+      }
       auto match = settings(time);
       match.coverage = 0;
       saveCube(path, match, densityAt(time));
-      status->setValue("Exported reference LUT.");
+      status->setValue("Exported LUT: " + fbfile::displayName(path));
+      OFX::Log::print("[FadedBalancerUnified] Exported 3D LUT to %s", path.c_str());
     } catch (const std::exception &e) {
       status->setValue(e.what());
+      OFX::Log::error(true, "[FadedBalancerUnified] LUT export failed: %s", e.what());
     }
   }
 
@@ -277,13 +817,12 @@ public:
   }
 
   void capture(OFX::Clip *source, double time, bool whole,
-               bool showPicker = false) {
+               bool showPicker = false, WholeFrameFit *copyFit = nullptr) {
     auto *status = effect.fetchStringParam("referenceStatus");
     try {
       std::unique_ptr<OFX::Image> src(source->fetchImage(time)), ref;
       std::unique_ptr<Still> still;
-      std::string path;
-      effect.fetchStringParam("referenceFile")->getValueAtTime(time, path);
+      const std::string path = effectiveStillPath(time);
       if (!path.empty())
         still = std::make_unique<Still>(path);
       else if (reference && reference->isConnected())
@@ -370,22 +909,32 @@ public:
         return;
       }
       if (whole) {
-        auto a = samplePalette(sw, sh, readSource),
-             b = samplePalette(rw, rh, readReference);
-        float gains[2], shifts[2];
-        for (int k = 0; k < 2; ++k) {
-          gains[k] = a.span[k] > .015f
-                         ? std::clamp(b.span[k] / a.span[k], .67f, 1.5f)
-                         : 1.f;
-          shifts[k] = std::clamp(b.median[k] - a.median[k], -.08f, .08f) +
-                      (1 - gains[k]) * a.median[k];
-        }
+        const auto dens = densityAt(time);
+        const auto fit = fitWholeFrame(sw, sh, readSource, dens, rw, rh, readReference);
+        if (copyFit) { *copyFit = fit; return; }
+        const auto &cal = fit.hue;
+        double curStrength = 0.0;
+        amount->getValue(curStrength);
         effect.beginEditBlock("Match whole frame");
-        scale->setValue(gains[0], gains[1]);
-        offset->setValue(shifts[0], shifts[1]);
+        scale->setValue(fit.gains[0], fit.gains[1]);
+        offset->setValue(fit.shifts[0], fit.shifts[1]);
+        if (hueCurve)
+          hueCurve->setValue(cal.valid ? formatHueCalibration(cal) : std::string());
+        if (curStrength < 0.01) amount->setValue(0.75);
         enabled->setValue(true);
         effect.endEditBlock();
-        status->setValue("Whole-frame match saved.");
+        if (cal.valid) {
+          char buf[220];
+          std::snprintf(buf, sizeof buf,
+                        "%s active: %d/12 hue sectors matched "
+                        "(avg hue shift %.1f deg, chroma %.2fx). Adjust Whole-Frame Strength.",
+                        cal.aligned ? "Aligned chart/frame calibration"
+                                    : "Unaligned gamut guide",
+                        cal.matchedSectors, cal.meanRotDeg, cal.meanSat);
+          status->setValue(buf);
+        } else {
+          status->setValue("Palette only. Too few shared hues to match individual colours. Check neutrals or lower Whole-Frame Strength.");
+        }
       } else {
         double x, y, aw, ah;
         const auto dens = densityAt(time);
@@ -435,8 +984,10 @@ public:
                                 sa.range, sa.toneRange, keepColours, px, py,
                                 boxW, boxH);
         }
+        RGB balancedA = a;
+        fbdensity::applyBalance(dens, balancedA[0], balancedA[1], balancedA[2]);
         effect.beginEditBlock("Sample patch pair");
-        p.from->setValue(a[0], a[1], a[2]);
+        p.from->setValue(balancedA[0], balancedA[1], balancedA[2]);
         p.to->setValue(b[0], b[1], b[2]);
         p.mode->setValue(1);
         if (sa.area) {
@@ -481,6 +1032,7 @@ public:
       closePicker();
     } catch (const std::exception &e) {
       closePicker();
+      if (copyFit) throw;
       status->setValue(e.what());
     }
   }

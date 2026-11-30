@@ -59,6 +59,11 @@ static ReferenceMatch fixtureMatch() {
   match.patches[0] = {-.17f,.23f,-1.2f,.18f,-.09f,100.f,1.0204f,1.f,0};
   match.patches[1] = {-.14f,.24f,-1.6f,.08f,-.01f,80.f,.5f,.7f,0};
   match.patches[2] = {0.f,0.f,-1.f,0.f,0.f,25.f,1.0204f,.8f,1};
+  match.hueOn = 1;
+  for (int s = 0; s < 12; ++s) {
+    match.hueRot[s] = (s % 2 == 0 ? 0.14f : -0.09f) * (1.0f - 0.04f * s);
+    match.hueSat[s] = 1.0f + 0.03f * (s - 5);
+  }
   return match;
 }
 

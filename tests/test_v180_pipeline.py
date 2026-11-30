@@ -243,28 +243,52 @@ def test_tone_balance_contract() -> None:
     if "FB_INLINE MatchPixel applyToneBalance(" not in inc:
         raise AssertionError("applyToneBalance must live in the shared FadedBalancerMatch.inc")
     cpp = (ROOT / "src/FadedBalancerPro_Unified.cpp").read_text(encoding="utf-8")
-    main = cpp[cpp.index("PAGE 1: BALANCE"):cpp.index("PAGE 2: EXPERT")]
-    for pid in ["autoBalanceFrame", "analysisScope", "reelName", "analysisStatus", "neutralHint",
-                "neutralPick2", "toneEndpoints", "toneWhite", "toneHighlights", "toneMids",
-                "toneShadows", "toneBlack", "toneChromaLimit", "autoUnfadeStrength",
-                "resetAutoUnfade"]:
-        if f'"{pid}"' not in main:
-            raise AssertionError(f"{pid} must be on the Balance page")
-    if '"neutralEndpoints"' in main:
-        raise AssertionError("Neutral black & white belongs on the Expert page")
+    layout = cpp[cpp.index("========== AUTO BALANCE =========="):]
+    sections = ["quickRestoreGroup", "targetMatchGroup", "referenceStillGroup",
+                "reelSettingsGroup", "exportGroup"]
+    bounds = [layout.index(f'beginGroup("{name}"') for name in sections]
+    # DustBuster hides reel-wide analysis. The shared manual section starts after export.
+    bounds.append(layout.index("beginHidden();", bounds[-1]))
+    assert bounds == sorted(bounds)
+    expected = [
+        ["autoBalanceFrame", "analysisStatus", "autoUnfadeStrength", "compareBalance",
+         "neutralPosition", "sampleNeutralPosition", "resetAutoUnfade"],
+        ["matchPatch1TargetPreset", "autoDetectMatchPatch", "matchPatch1Mode",
+         "matchPatch1Strength", "matchCoverage"],
+        ["referenceFile", "chooseReferenceStill", "referenceEncoding", "captureFrameMatch", "frameMatchEnabled",
+         "frameMatchStrength", "referenceStatus"],
+        ["analysisScope", "reelName", "clearReelMemory"],
+        ["referenceCubePath", "chooseCubePath", "exportMatchCube"],
+    ]
+    for start, end, ids in zip(bounds, bounds[1:], expected):
+        section = layout[start:end]
+        positions = [section.index(f'"{pid}"') for pid in ids]
+        assert positions == sorted(positions), ids
+    hidden = layout[bounds[-1]:layout.index("endHidden();", bounds[-1])]
+    for pid in ["toneWhite", "toneHighlights", "toneMids", "toneShadows", "toneBlack",
+                "toneChromaLimit", "neutralPick2", "channelIsolation", "clearManualSettings"]:
+        assert f'"{pid}"' in hidden
+    # Manual DCTL-edition and expert controls: still defined (old projects),
+    # never shown.
+    for pid in ["toneEndpoints", "workflowMode", "fadeArchetype", "castNeutrality",
+                "neutralEndpoints", "outputToCineon", "referenceMix", "matchKeepOthers", "rangeRecoveryMode",
+                "analyzeFrame", "fadeCorrection", "globalOffset", "redShadows",
+                "redOutGreenIn", "redDarkenWith", "copyRedSource", "channelRemovalMode",
+                "presetMode", "saveTemplate", "densityDyeGain"]:
+        if f'"{pid}"' not in hidden:
+            raise AssertionError(f"{pid} must stay defined but hidden in Pro")
+    if '"aboutVersion"' not in layout[layout.index("endHidden();"):]:
+        raise AssertionError("About must stay visible after the hidden controls")
     if "_neutralEndpoints->setValue(e.endpoints.on" in cpp:
         raise AssertionError("Balance must not switch Neutral black & white on")
-    # Shared reel memory: Reel sits right under Analyse from; Clear is Expert.
-    if main.index('"reelName"') < main.index('"analysisScope"') or \
-            main.index('"reelName"') > main.index('"analysisStatus"'):
-        raise AssertionError("Reel must sit directly under Analyse from")
-    if '"clearReelMemory"' in main or '"clearReelMemory"' not in cpp:
-        raise AssertionError("Clear reel memory belongs on the Expert page")
     reel = (ROOT / "src/FadedBalancerReelMemory.h").read_text(encoding="utf-8")
     for needle in ["kMinPeers = 3", "kSamplesPerShot = 4000", "kMaxShotsPerReel = 400",
-                   "std::max(15.0f, 3.0f * pc.typical)", "fs::rename(tmp, file, ec)"]:
+                   "std::max(15.0f, 3.0f * pc.typical)", "detail::renameFile(tmp, file)"]:
         if needle not in reel:
             raise AssertionError(f"reel memory contract missing: {needle}")
+    for src_file in (ROOT / "src").iterdir():
+        if src_file.suffix in {".h", ".cpp", ".mm"} and "#include <filesystem>" in src_file.read_text(encoding="utf-8"):
+            raise AssertionError(f"{src_file.name} must not include <filesystem> (Linux Resolve libProResRAW ABI collision)")
     if "fbreel::checkAgainstReel(" not in cpp or "store.add(reel" not in cpp:
         raise AssertionError("Auto must save the shot and check it against the reel")
     # Whole-reel hosts (Natron, Nuke): the shot is blended with the whole clip

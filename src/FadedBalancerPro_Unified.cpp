@@ -28,7 +28,7 @@
 #include <map>
 #include <mutex>
 
-#ifdef __APPLE__
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <pwd.h>
 #include <unistd.h>
@@ -72,6 +72,8 @@ static std::string reelSummaryTail(const fbreel::Snapshot &snap) {
 }
 #include "FadedBalancerMatch.h"
 #include "FadedBalancerReferenceSampling.h"
+#include "FadedBalancerShotGrade.h"
+#include "FadedBalancerFileDialog.h"
 
 // OpenFX GPU support
 #include "ofxGPURender.h"
@@ -1178,6 +1180,12 @@ public:
   ToneBalance tone{};
 
   ReferenceMatch reference{};
+
+  bool referenceSplitActive = false;
+  int referenceSplitX = 0;
+  int referenceSplitWidth = 0;
+  int referenceSplitHeight = 0;
+  std::vector<float> referenceSplitRightRGBA;
   void process() override;
 
 #ifdef WITH_CUDA
@@ -1539,6 +1547,25 @@ void FadedBalancerUnifiedProcessor::processImagesCUDA() {
 
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesCUDA: CUDA kernel completed");
 
+  if (referenceSplitActive && referenceSplitWidth > 0 &&
+      referenceSplitHeight == height && referenceSplitX >= 0 &&
+      referenceSplitX + referenceSplitWidth <= width &&
+      referenceSplitRightRGBA.size() ==
+          static_cast<size_t>(referenceSplitWidth) * static_cast<size_t>(height) * 4u) {
+    const size_t dstPitch = static_cast<size_t>(width) * 4u * sizeof(float);
+    const size_t srcPitch = static_cast<size_t>(referenceSplitWidth) * 4u * sizeof(float);
+    cudaError_t copyErr = cudaMemcpy2DAsync(
+        output + static_cast<size_t>(referenceSplitX) * 4u, dstPitch,
+        referenceSplitRightRGBA.data(), srcPitch, srcPitch,
+        static_cast<size_t>(height), cudaMemcpyHostToDevice,
+        (cudaStream_t)_pCudaStream);
+    if (copyErr != cudaSuccess) {
+      OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesCUDA: Reference split copy failed: %s",
+                      cudaGetErrorString(copyErr));
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+  }
+
   // Synchronize CUDA stream to ensure GPU work completes before host accesses results
   if (_pCudaStream) {
     cudaError_t err = cudaStreamSynchronize((cudaStream_t)_pCudaStream);
@@ -1623,6 +1650,23 @@ HostMemoryGPUResult FadedBalancerUnifiedProcessor::processHostMemoryCUDA() {
     return fail("stream synchronization", status);
 
   cleanup();
+  if (referenceSplitActive && referenceSplitWidth > 0 &&
+      referenceSplitRightRGBA.size() ==
+          static_cast<size_t>(referenceSplitWidth) * static_cast<size_t>(referenceSplitHeight) * 4u) {
+    const OfxRectI sb = _srcImg->getBounds();
+    for (int row = 0; row < height; ++row) {
+      const int ly = (_renderWindow.y1 + row) - sb.y1;
+      if (ly < 0 || ly >= referenceSplitHeight) continue;
+      for (int col = 0; col < width; ++col) {
+        const int lx = (_renderWindow.x1 + col) - sb.x1;
+        if (lx < referenceSplitX || lx >= referenceSplitX + referenceSplitWidth) continue;
+        const float *sp = referenceSplitRightRGBA.data() +
+            (static_cast<size_t>(ly) * referenceSplitWidth + (lx - referenceSplitX)) * 4u;
+        float *dp = hostOutput.data() + (static_cast<size_t>(row) * width + col) * 4u;
+        dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
+      }
+    }
+  }
   if (!unpackHostImageWindow(_dstImg, _renderWindow, hostOutput)) {
     OFX::Log::error(true, "[GPUBridge][CUDA] Failed to unpack the host destination window");
     return HostMemoryGPUResult::Failed;
@@ -1761,6 +1805,45 @@ void FadedBalancerUnifiedProcessor::processImagesMetal() {
   if (!completed) {
     OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: Metal kernel failed");
     OFX::throwSuiteStatusException(kOfxStatFailed);
+  }
+
+  if (referenceSplitActive && referenceSplitWidth > 0 &&
+      referenceSplitHeight == height && referenceSplitX >= 0 &&
+      referenceSplitX + referenceSplitWidth <= width &&
+      referenceSplitRightRGBA.size() ==
+          static_cast<size_t>(referenceSplitWidth) * static_cast<size_t>(height) * 4u) {
+    id<MTLCommandQueue> queue = static_cast<id<MTLCommandQueue>>(metalCmdQueue);
+    id<MTLDevice> device = queue.device;
+    id<MTLBuffer> dstDeviceBuf = reinterpret_cast<id<MTLBuffer>>(output);
+    const NSUInteger totalBytes =
+        static_cast<NSUInteger>(referenceSplitRightRGBA.size() * sizeof(float));
+    id<MTLBuffer> staging = [device newBufferWithBytes:referenceSplitRightRGBA.data()
+                                                length:totalBytes
+                                               options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> blitCmd = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = blitCmd ? [blitCmd blitCommandEncoder] : nil;
+    if (staging && blitCmd && blit) {
+      const NSUInteger rowBytes = static_cast<NSUInteger>(referenceSplitWidth) * 4u * sizeof(float);
+      const NSUInteger dstStride = static_cast<NSUInteger>(width) * 4u * sizeof(float);
+      const NSUInteger dstColOff = static_cast<NSUInteger>(referenceSplitX) * 4u * sizeof(float);
+      for (int y = 0; y < height; ++y) {
+        [blit copyFromBuffer:staging
+                sourceOffset:static_cast<NSUInteger>(y) * rowBytes
+                    toBuffer:dstDeviceBuf
+           destinationOffset:static_cast<NSUInteger>(y) * dstStride + dstColOff
+                        size:rowBytes];
+      }
+      [blit endEncoding];
+      [blitCmd commit];
+      [blitCmd waitUntilCompleted];
+      [staging release];
+      if (blitCmd.status == MTLCommandBufferStatusError) {
+        OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesMetal: Reference split blit failed");
+        OFX::throwSuiteStatusException(kOfxStatFailed);
+      }
+    } else {
+      if (staging) [staging release];
+    }
   }
 
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesMetal: Metal kernel completed");
@@ -2251,6 +2334,29 @@ void FadedBalancerUnifiedProcessor::processImagesOpenCL() {
     OFX::throwSuiteStatusException(kOfxStatFailed);
   }
 
+  if (referenceSplitActive && referenceSplitWidth > 0 &&
+      referenceSplitHeight == height && referenceSplitX >= 0 &&
+      referenceSplitX + referenceSplitWidth <= width &&
+      referenceSplitRightRGBA.size() ==
+          static_cast<size_t>(referenceSplitWidth) * static_cast<size_t>(height) * 4u) {
+    const size_t dstOrigin[3] = {static_cast<size_t>(referenceSplitX) * 4u * sizeof(float), 0, 0};
+    const size_t srcOrigin[3] = {0, 0, 0};
+    const size_t region[3] = {static_cast<size_t>(referenceSplitWidth) * 4u * sizeof(float),
+                              static_cast<size_t>(height), 1};
+    err = clEnqueueWriteBufferRect(
+        queue, output, CL_TRUE, dstOrigin, srcOrigin, region,
+        static_cast<size_t>(width) * 4u * sizeof(float), 0,
+        static_cast<size_t>(referenceSplitWidth) * 4u * sizeof(float), 0,
+        referenceSplitRightRGBA.data(), 0, nullptr, nullptr);
+    if (err != CL_SUCCESS) {
+      OFX::Log::error(true, "[FadedBalancerUnifiedProcessor] processImagesOpenCL: Reference split copy failed: %s",
+                      getOpenCLErrorString(err));
+      clReleaseMemObject(paramsBuffer);
+      clReleaseKernel(kernel);
+      OFX::throwSuiteStatusException(kOfxStatFailed);
+    }
+  }
+
   clReleaseMemObject(paramsBuffer);
   clReleaseKernel(kernel);
   OFX::Log::print("[FadedBalancerUnifiedProcessor] processImagesOpenCL: OpenCL render complete");
@@ -2346,6 +2452,23 @@ HostMemoryGPUResult FadedBalancerUnifiedProcessor::processHostMemoryOpenCL() {
     return fail("device-to-host copy", err);
 
   cleanup();
+  if (referenceSplitActive && referenceSplitWidth > 0 &&
+      referenceSplitRightRGBA.size() ==
+          static_cast<size_t>(referenceSplitWidth) * static_cast<size_t>(referenceSplitHeight) * 4u) {
+    const OfxRectI sb = _srcImg->getBounds();
+    for (int row = 0; row < height; ++row) {
+      const int ly = (_renderWindow.y1 + row) - sb.y1;
+      if (ly < 0 || ly >= referenceSplitHeight) continue;
+      for (int col = 0; col < width; ++col) {
+        const int lx = (_renderWindow.x1 + col) - sb.x1;
+        if (lx < referenceSplitX || lx >= referenceSplitX + referenceSplitWidth) continue;
+        const float *sp = referenceSplitRightRGBA.data() +
+            (static_cast<size_t>(ly) * referenceSplitWidth + (lx - referenceSplitX)) * 4u;
+        float *dp = hostOutput.data() + (static_cast<size_t>(row) * width + col) * 4u;
+        dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
+      }
+    }
+  }
   if (!unpackHostImageWindow(_dstImg, _renderWindow, hostOutput)) {
     OFX::Log::error(true,
                     "[GPUBridge][OpenCL] Failed to unpack the host destination window");
@@ -2398,6 +2521,19 @@ void FadedBalancerUnifiedProcessor::multiThreadProcessImages(
       void *dstPixPtr = _dstImg->getPixelAddress(x, y);
 
       if (srcPixPtr && dstPixPtr) {
+        if (referenceSplitActive) {
+          const int lx = x - srcBounds.x1;
+          const int ly = y - srcBounds.y1;
+          if (lx >= referenceSplitX && lx < referenceSplitX + referenceSplitWidth &&
+              ly >= 0 && ly < referenceSplitHeight) {
+            const float *sp = referenceSplitRightRGBA.data() +
+                (static_cast<size_t>(ly) * referenceSplitWidth + (lx - referenceSplitX)) * 4u;
+            const float splitRGBA[4] = {sp[0], sp[1], sp[2], sp[3]};
+            if (!writeHostPixelFromFloat(dstPixPtr, dstBitDepth, dstComponents, splitRGBA))
+              OFX::throwSuiteStatusException(kOfxStatErrUnsupported);
+            continue;
+          }
+        }
         float r, g, b, a;
         float sourceRGBA[4];
         if (!readHostPixelAsFloat(srcPixPtr, srcBitDepth, srcComponents,
@@ -2753,6 +2889,7 @@ private:
   OFX::ChoiceParam *_workflowMode, *_fadeArchetype;
   OFX::PushButtonParam *_analyzeShot, *_analyzeReel, *_resetAutoUnfade;
   OFX::StringParam *_dyeHealthStatus;
+  OFX::BooleanParam *_compareBalance;
   OFX::RGBParam *_neutralHint;
   OFX::DoubleParam *_autoUnfadeStrength, *_castNeutrality,
       *_dyeRecoveryAmount, *_shadowNoiseGuard, *_splitWipePos;
@@ -2771,12 +2908,37 @@ private:
   OFX::Double2DParam *_toneEndpoints = nullptr;
   OFX::Double2DParam *_toneRows[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   OFX::DoubleParam *_toneChromaLimit = nullptr;
+  OFX::BooleanParam *_referenceSplitPreview = nullptr;
 
   OFX::ChoiceParam *_rangeRecoveryMode, *_rangeRecoveryReference;
   OFX::RGBParam *_rangeRecoveryDark, *_rangeRecoveryBright;
   OFX::DoubleParam *_rangeRecoveryStrength, *_rangeRecoveryMaxGain;
   OFX::PushButtonParam *_analyzeFrame;
   OFX::StringParam *_analysisStatus;
+  OFX::StringParam *_shotBalance = nullptr;
+  mutable PluginMutex _liveGradeMutex;
+  bool _hasLiveBalance = false;
+  fbshot::Balance _liveBalance{};
+  std::string _liveBalanceText;
+  std::string _liveBalanceBaseText;
+  void solveShotBalance(double time, const fbmatch::RGB *pick = nullptr);
+  void copyActiveShotBalance(double time);
+  void shotGradeError(const std::string &message);
+  bool savedBalanceAt(double time, fbshot::Balance &b) const {
+    if (!_shotBalance) return false;
+    std::string text;
+    _shotBalance->getValueAtTime(time, text);
+    {
+      std::lock_guard<PluginMutex> lock(_liveGradeMutex);
+      if (_hasLiveBalance && text == _liveBalanceBaseText) {
+        b = _liveBalance;
+        return true;
+      }
+    }
+    if (text.empty()) return false;
+    b = fbshot::readBalance(text);
+    return true;
+  }
   OFX::DoubleParam *_fadeCorrection;
   OFX::DoubleParam *_globalOffset, *_globalShadows, *_globalMidtones,
       *_globalHighlights;
@@ -2822,7 +2984,7 @@ private:
   FrameAnalysisResult analyzeCurrentFrame(double time);
   void applyCurrentFrameAnalysis(double time);
   // Auto Balance settings at a time, for host-side mirrors of the kernel.
-  fbdensity::UnfadeSettings densitySettingsAt(double time) const {
+  fbdensity::UnfadeSettings densitySettingsAt(double time, float *health = nullptr) const {
     fbdensity::UnfadeSettings s;
     _workflowMode->getValueAtTime(time, s.workflowMode);
     s.strength = float(_autoUnfadeStrength->getValueAtTime(time));
@@ -2841,6 +3003,20 @@ private:
     s.crosstalk = float(_densityCrosstalk->getValueAtTime(time));
     s.tone = toneBalanceAt(time);
     s.endpoints = neutralEndpointsAt(time);
+    fbshot::Balance saved;
+    if (s.workflowMode != 2 && savedBalanceAt(time, saved)) {
+      auto &d = saved.density;
+      d.strength = s.strength;
+      d.workflowMode = s.workflowMode;
+      d.neutrality = s.neutrality;
+      d.recovery = s.recovery;
+      d.guard = s.guard;
+      d.tone.limit = float(_toneChromaLimit->getValueAtTime(time));
+      d.endpoints.on = s.endpoints.on;
+      if (health) std::copy_n(saved.health, 3, health);
+      return d;
+    }
+    if (_shotBalance) fbshot::restoreMissingDensityMultipliers(s);
     return s;
   }
   // Tone balance as the kernels receive it. White and black are shown as
@@ -2895,6 +3071,7 @@ private:
   struct BalanceAnalysis {
     OpticalDensityAnalysisResult result;
     std::string levelNote;
+    std::string scopeLabel;
   };
   std::vector<double> analysisTimes(double time, int scope);
   bool gatherAnalysisFrame(double t, size_t budget,
@@ -2903,14 +3080,26 @@ private:
   fbdensity::SolverInputs analysisInputs(double time);
   std::string currentReelName();
   std::string reelSummary(const std::string &reel, const fbreel::Snapshot &snap);
-  BalanceAnalysis analyzeBalance(double time, int scope);
-  void applyBalanceAnalysis(double time, int scope);
+  BalanceAnalysis analyzeBalance(double time, int scope, const fbmatch::RGB *pick);
+  void applyBalanceAnalysis(double time, int scope, const fbmatch::RGB *pick = nullptr);
+  void pickNeutralAtPosition(double time);
   void resetAutoUnfadeSolution();
+  // Manual (DCTL-edition) controls are hidden in Pro but still defined so
+  // older projects load and render unchanged.
+  std::vector<std::string> hiddenManualSettingsInUse();
+  void clearHiddenManualSettings();
 };
 
 using namespace OFX;
 
 namespace {
+  bool isDiamantHost() {
+    const auto *host = OFX::getImageEffectHostDescription();
+    if (!host) return false;
+    const auto &name = host->hostName;
+    return name.find("DIAMANT") != std::string::npos || name.find("Diamant") != std::string::npos ||
+           name.find("Dustbuster") != std::string::npos || name.find("DustBuster") != std::string::npos;
+  }
   bool usesCompatibilityLayout();
 
   // Rotating About message: one per instance (Peruvian / Arequipeño / Event Horizon / Org XIII / Luis Miguel)
@@ -2970,6 +3159,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   _analyzeReel = fetchPushButtonParam("analyzeReel");
   _resetAutoUnfade = fetchPushButtonParam("resetAutoUnfade");
   _dyeHealthStatus = fetchStringParam("dyeHealthStatus");
+  _compareBalance = fetchBooleanParam("compareBalance");
   _neutralHint = fetchRGBParam("neutralHint");
   _autoUnfadeStrength = fetchDoubleParam("autoUnfadeStrength");
   _castNeutrality = fetchDoubleParam("castNeutrality");
@@ -2995,6 +3185,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     for (int j = 0; j < 5; ++j) _toneRows[j] = fetchDouble2DParam(ids[j]);
   }
   _toneChromaLimit = fetchDoubleParam("toneChromaLimit");
+  _referenceSplitPreview = fetchBooleanParam("referenceSplitPreview");
   _match.setDensitySource([this](double t) { return densitySettingsAt(t); });
   _dyeHealthEstimate = fetchRGBParam("dyeHealthEstimate");
 
@@ -3006,6 +3197,10 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
   _rangeRecoveryMaxGain = fetchDoubleParam("rangeRecoveryMaxGain");
   _analyzeFrame = fetchPushButtonParam("analyzeFrame");
   _analysisStatus = fetchStringParam("analysisStatus");
+  if (isDiamantHost()) {
+    _shotBalance = fetchStringParam("dustShotBalance");
+    _match.setShotMatch(fetchStringParam("dustShotMatch"));
+  }
   _fadeCorrection = fetchDoubleParam("fadeCorrection");
   _globalOffset = fetchDoubleParam("globalOffset");
   _globalShadows = fetchDoubleParam("globalShadows");
@@ -3061,7 +3256,7 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
       !_densityCrosstalk || !_dyeHealthEstimate || !_analysisScope || !_reelName ||
       !_neutralPick2 || !_toneBalanceOn || !_toneEndpoints || !_toneRows[0] ||
       !_toneRows[1] || !_toneRows[2] || !_toneRows[3] || !_toneRows[4] ||
-      !_toneChromaLimit ||
+      !_toneChromaLimit || !_referenceSplitPreview ||
       !_rangeRecoveryMode || !_rangeRecoveryReference || !_rangeRecoveryDark ||
       !_rangeRecoveryBright || !_rangeRecoveryStrength || !_rangeRecoveryMaxGain ||
       !_analyzeFrame || !_analysisStatus ||
@@ -3131,7 +3326,109 @@ FadedBalancerUnified::FadedBalancerUnified(OfxImageEffectHandle p_Handle)
     }
   } catch (...) {}
 
+  // A project saved with manual settings keeps rendering them; say so, since
+  // those controls are no longer shown.
+  try {
+    const std::vector<std::string> inUse = hiddenManualSettingsInUse();
+    if (!inUse.empty()) {
+      std::string list;
+      for (size_t i = 0; i < inUse.size() && i < 4; ++i)
+        list += (i ? ", " : "") + inUse[i];
+      if (inUse.size() > 4) list += ", ...";
+      _analysisStatus->setValue("This project uses manual settings that are now in the DCTL edition (" +
+                                list + "). Saved corrections are active.");
+    }
+  } catch (...) {}
+
   OFX::Log::print("[FadedBalancerUnified] Constructor - Plugin instance construction completed successfully");
+}
+
+namespace {
+// Controls that belong to the manual DCTL edition (plus the expert solver
+// guards). Pro hides them but keeps their IDs; values Auto Balance writes are
+// not listed here.
+const char *const kHiddenManualDoubles[] = {
+    "fadeCorrection", "globalOffset", "globalShadows", "globalMidtones", "globalHighlights",
+    "redOffset", "redShadows", "redMidtones", "redHighlights",
+    "greenOffset", "greenShadows", "greenMidtones", "greenHighlights",
+    "blueOffset", "blueShadows", "blueMidtones", "blueHighlights",
+    "redOutGreenIn", "redOutBlueIn", "greenOutRedIn", "greenOutBlueIn", "blueOutRedIn",
+    "blueOutGreenIn", "mixingShadowsStrength", "mixingHighlightsStrength",
+    "donorLuminanceAdjust", "castNeutrality", "dyeRecoveryAmount", "shadowNoiseGuard"};
+const char *const kHiddenManualChoices[] = {
+    "redDarkenWith", "redLightenWith", "greenDarkenWith", "greenLightenWith",
+    "blueDarkenWith", "blueLightenWith", "copyRedSource", "copyGreenSource",
+    "copyBlueSource", "channelRemovalMode", "rangeRecoveryMode", "workflowMode",
+    "fadeArchetype"};
+const char *const kHiddenManualBooleans[] = {
+    "preserveLuminance", "outputToCineon", "exactSourceLuma", "neutralEndpoints"};
+
+bool differs(OFX::DoubleParam *p) {
+  double v = 0;
+  p->getValue(v);
+  return p->getNumKeys() > 0 || std::fabs(v - p->getDefault()) > 1e-9;
+}
+bool differs(OFX::ChoiceParam *p) {
+  int v = 0, d = 0;
+  p->getValue(v);
+  p->getDefault(d);
+  return p->getNumKeys() > 0 || v != d;
+}
+bool differs(OFX::BooleanParam *p) {
+  bool v = false;
+  p->getValue(v);
+  return p->getNumKeys() > 0 || v != p->getDefault();
+}
+void resetToDefault(OFX::DoubleParam *p) {
+  p->deleteAllKeys();
+  p->setValue(p->getDefault());
+}
+void resetToDefault(OFX::ChoiceParam *p) {
+  int d = 0;
+  p->getDefault(d);
+  p->deleteAllKeys();
+  p->setValue(d);
+}
+void resetToDefault(OFX::BooleanParam *p) {
+  p->deleteAllKeys();
+  p->setValue(p->getDefault());
+}
+} // namespace
+
+std::vector<std::string> FadedBalancerUnified::hiddenManualSettingsInUse() {
+  std::vector<std::string> out;
+  try {
+    for (const char *name : kHiddenManualDoubles)
+      if (differs(fetchDoubleParam(name))) out.push_back(name);
+    for (const char *name : kHiddenManualChoices)
+      if (differs(fetchChoiceParam(name))) out.push_back(name);
+    for (const char *name : kHiddenManualBooleans)
+      if (differs(fetchBooleanParam(name))) out.push_back(name);
+  } catch (...) {}
+  return out;
+}
+
+void FadedBalancerUnified::clearHiddenManualSettings() {
+  const std::vector<std::string> inUse = hiddenManualSettingsInUse();
+  if (inUse.empty()) {
+    _analysisStatus->setValue("No manual settings in use.");
+    return;
+  }
+  _isApplyingTemplate = true;
+  beginEditBlock("Clear manual settings");
+  try {
+    for (const char *name : kHiddenManualDoubles) resetToDefault(fetchDoubleParam(name));
+    for (const char *name : kHiddenManualChoices) resetToDefault(fetchChoiceParam(name));
+    for (const char *name : kHiddenManualBooleans) resetToDefault(fetchBooleanParam(name));
+  } catch (...) {
+    endEditBlock();
+    _isApplyingTemplate = false;
+    throw;
+  }
+  endEditBlock();
+  _isApplyingTemplate = false;
+  _analysisStatus->setValue("Cleared " + std::to_string(inUse.size()) +
+                            " manual setting(s). Use the Faded Balancer DCTL for manual correction.");
 }
 
 
@@ -3640,14 +3937,7 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   // last row/column, and only inside the fetched image bounds, so full-frame
   // renders do not silently leave a one-pixel strip unprocessed.
   OfxRectI effectiveRenderWindow = p_Args.renderWindow;
-  OFX::ImageEffectHostDescription *hostDesc =
-      OFX::getImageEffectHostDescription();
-  const bool isDiamantHost = hostDesc &&
-      (hostDesc->hostName.find("DIAMANT") != std::string::npos ||
-       hostDesc->hostName.find("Diamant") != std::string::npos ||
-       hostDesc->hostName.find("Dustbuster") != std::string::npos ||
-       hostDesc->hostName.find("DustBuster") != std::string::npos);
-  if (isDiamantHost) {
+  if (isDiamantHost()) {
     bool normalized = false;
     if (effectiveRenderWindow.x2 == dstBounds.x2 - 1 &&
         effectiveRenderWindow.x2 < srcBounds.x2) {
@@ -3673,9 +3963,31 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
 
   OFX::Log::print("[FadedBalancerUnified] render: Creating processor and setting up images...");
   FadedBalancerUnifiedProcessor processor(*this);
-  processor.balance = neutralEndpointsAt(p_Args.time);
-  processor.tone = toneBalanceAt(p_Args.time);
+  double hr, hg, hb;
+  _dyeHealthEstimate->getValueAtTime(p_Args.time, hr, hg, hb);
+  float health[3] = {float(hr), float(hg), float(hb)};
+  const auto density = densitySettingsAt(p_Args.time, health);
+  processor.balance = density.endpoints;
+  processor.tone = density.tone;
   processor.reference = _match.settings(p_Args.time);
+  if (_referenceSplitPreview && _referenceSplitPreview->getValueAtTime(p_Args.time)) {
+    const int fullW = srcBounds.x2 - srcBounds.x1;
+    const int fullH = srcBounds.y2 - srcBounds.y1;
+    const int splitX = fullW / 2;
+    int rightW = 0;
+    if (fullW > 4 && fullH > 0 &&
+        _match.fillReferenceSplitRightHalf(p_Args.time, fullW, fullH, splitX,
+                                           processor.referenceSplitRightRGBA, rightW)) {
+      processor.referenceSplitActive = true;
+      processor.referenceSplitX = splitX;
+      processor.referenceSplitWidth = rightW;
+      processor.referenceSplitHeight = fullH;
+      // Show the clean Auto-Balanced picture on the left (before targeted
+      // match) so native host eyedroppers always sample the exact balanced
+      // source colour on the left and the reference colour on the right.
+      processor.reference = ReferenceMatch{};
+    }
+  }
   processor.setSrcImg(srcImg.get());
   processor.setDstImg(dstImg.get());
   processor.setRenderWindow(effectiveRenderWindow);
@@ -3708,39 +4020,19 @@ void FadedBalancerUnified::render(const OFX::RenderArguments &p_Args) {
   _copyBlueSource->getValueAtTime(p_Args.time, copyBlueSource);
   _channelRemovalMode->getValueAtTime(p_Args.time, channelRemovalMode);
   _channelIsolation->getValueAtTime(p_Args.time, channelIsolation);
+  const bool comparing = _compareBalance->getValueAtTime(p_Args.time);
+  if (comparing) channelIsolation = 4;
 
   // Fetch v1.8 Auto-Unfade, Guardrail & Diagnostic parameters
-  int workflowMode = 0;
-  bool exactSourceLuma = false;
-  double densityBaseR = 0.0, densityBaseG = 0.0, densityBaseB = 0.0;
-  double densityGainR = 1.0, densityGainG = 1.0, densityGainB = 1.0;
-  double densityGammaR = 1.0, densityGammaG = 1.0, densityGammaB = 1.0;
-  double densityAnchorR = 0.15, densityAnchorG = 0.15, densityAnchorB = 0.15;
-  double dyeHealthR = 1.0, dyeHealthG = 1.0, dyeHealthB = 1.0;
-  _workflowMode->getValueAtTime(p_Args.time, workflowMode);
-  _exactSourceLuma->getValueAtTime(p_Args.time, exactSourceLuma);
-  _densityBaseOffset->getValueAtTime(p_Args.time, densityBaseR, densityBaseG, densityBaseB);
-  _densityDyeGain->getValueAtTime(p_Args.time, densityGainR, densityGainG, densityGainB);
-  _densityMidGamma->getValueAtTime(p_Args.time, densityGammaR, densityGammaG, densityGammaB);
-  _densityAnchor->getValueAtTime(p_Args.time, densityAnchorR, densityAnchorG, densityAnchorB);
-  _dyeHealthEstimate->getValueAtTime(p_Args.time, dyeHealthR, dyeHealthG, dyeHealthB);
-
   processor.setAutoUnfadeParams(
-      workflowMode, exactSourceLuma,
-      static_cast<float>(_autoUnfadeStrength->getValueAtTime(p_Args.time)),
-      static_cast<float>(_castNeutrality->getValueAtTime(p_Args.time)),
-      static_cast<float>(_dyeRecoveryAmount->getValueAtTime(p_Args.time)),
-      static_cast<float>(_shadowNoiseGuard->getValueAtTime(p_Args.time)),
-      static_cast<float>(densityBaseR), static_cast<float>(densityBaseG),
-      static_cast<float>(densityBaseB), static_cast<float>(densityGainR),
-      static_cast<float>(densityGainG), static_cast<float>(densityGainB),
-      static_cast<float>(densityGammaR), static_cast<float>(densityGammaG),
-      static_cast<float>(densityGammaB), static_cast<float>(densityAnchorR),
-      static_cast<float>(densityAnchorG), static_cast<float>(densityAnchorB),
-      static_cast<float>(_densityCrosstalk->getValueAtTime(p_Args.time)),
-      static_cast<float>(dyeHealthR), static_cast<float>(dyeHealthG),
-      static_cast<float>(dyeHealthB),
-      static_cast<float>(_splitWipePos->getValueAtTime(p_Args.time)));
+      density.workflowMode, _exactSourceLuma->getValueAtTime(p_Args.time),
+      density.strength, density.neutrality, density.recovery, density.guard,
+      density.base[0], density.base[1], density.base[2],
+      density.gain[0], density.gain[1], density.gain[2],
+      density.gamma[0], density.gamma[1], density.gamma[2],
+      density.anchor[0], density.anchor[1], density.anchor[2], density.crosstalk,
+      health[0], health[1], health[2],
+      comparing ? 0.5f : static_cast<float>(_splitWipePos->getValueAtTime(p_Args.time)));
 
   // Parameters
   processor.setFilmParams(
@@ -4024,6 +4316,7 @@ void FadedBalancerUnified::applyCurrentFrameAnalysis(double time) {
   _isAnalyzingFrame = true;
   try {
     const FrameAnalysisResult analysis = analyzeCurrentFrame(time);
+    clearToneBalance();
     _densityBaseOffset->setValue(0,0,0);
     _densityDyeGain->setValue(1,1,1);
     _densityMidGamma->setValue(1,1,1);
@@ -4060,6 +4353,12 @@ void FadedBalancerUnified::applyCurrentFrameAnalysis(double time) {
 }
 
 void FadedBalancerUnified::resetAutoUnfadeSolution() {
+  if (_shotBalance) {
+    std::lock_guard<PluginMutex> lock(_liveGradeMutex);
+    _hasLiveBalance = false;
+    _liveBalanceText.clear();
+    _liveBalanceBaseText.clear();
+  }
   _isAnalyzingFrame = true;
   try {
     _densityBaseOffset->setValue(0.0, 0.0, 0.0);
@@ -4331,10 +4630,14 @@ bool FadedBalancerUnified::gatherAnalysisFrame(double t, size_t budget,
 // difference between the two renders. The status line names the level used.
 
 FadedBalancerUnified::BalanceAnalysis
-FadedBalancerUnified::analyzeBalance(double time, int scope) {
+FadedBalancerUnified::analyzeBalance(double time, int scope, const fbmatch::RGB *pick) {
   BalanceAnalysis out;
   if (!_srcClip) return out;
   fbdensity::SolverInputs inputs = analysisInputs(time);
+  if (pick) {
+    inputs.hasNeutralHint = true;
+    std::copy(pick->begin(), pick->end(), inputs.neutralHint);
+  }
   fbdensity::NoiseAccumulator lastNoise;
   int lastFrames = 0;
   auto solveFrames = [&](const std::vector<double> &times,
@@ -4373,7 +4676,8 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
   };
   auto finish = [&](const OpticalDensityAnalysisResult &r,
                     const std::vector<fbdensity::Sample> &samples,
-                    const std::string &note) {
+                    const std::string &label, const std::string &note) {
+    out.scopeLabel = label;
     out.result = r;
     out.levelNote = note;
     // Neutral Black & White stays a manual Expert tool: measured, never
@@ -4407,6 +4711,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
     return fbreel::makeEntry(samples, lastNoise, lastFrames, clipMin, clipMax, tMin, tMax);
   };
   auto save = [&](const fbreel::ShotEntry &entry, fbreel::Snapshot &snap) {
+    if (reel.empty()) return std::string();
     if (entry.samples.size() < 256) {
       snap = store.load(reel);
       return std::string(" | Not saved to reel '") + reel + "' (too little picture)";
@@ -4416,7 +4721,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
   };
   const bool picks = inputs.hasNeutralHint || inputs.hasPick2;
 
-  if (scope == kScopeClip) {
+  if (scope == kScopeClip && !reel.empty()) {
     fbreel::Snapshot snap = store.load(reel);
     if (snap.entries.size() >= fbreel::kMinPeers) {
       std::vector<fbdensity::Sample> pooled;
@@ -4428,7 +4733,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
       std::vector<fbdensity::Sample> work = pooled;
       OpticalDensityAnalysisResult r = fbdensity::solveOpticalDensity(work, noise, in);
       if (r.detected) {
-        finish(r, pooled, "Whole reel '" + reel + "' (chosen): " +
+        finish(r, pooled, "reel " + reel, "Whole reel '" + reel + "' (chosen): " +
                               std::to_string(snap.entries.size()) +
                               " saved shots pooled" + reelSummaryTail(snap));
         return out;
@@ -4447,9 +4752,15 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
                         : scope == kScopeShot ? "Shot"
                         : clipIsShot ? "Shot (whole reel needs 3 saved shots on this Reel)"
                                      : "Whole clip";
+    // Keep explicit Current Frame overrides self-contained so one unusual
+    // frame never pollutes the shared Reel memory used by other shots.
+    if (scope == kScopeFrame) {
+      finish(r, samples, scope == kScopeFrame || r.framesSampled == 1 ? "current frame" : level, std::string(level) + " (chosen)");
+      return out;
+    }
     fbreel::Snapshot snap;
     const std::string saved = save(entryFor(times, samples), snap);
-    finish(r, samples, std::string(level) + " (chosen)" + saved);
+    finish(r, samples, scope == kScopeFrame || r.framesSampled == 1 ? "current frame" : level, std::string(level) + " (chosen)" + saved);
     return out;
   }
 
@@ -4483,7 +4794,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
         (clipTimes.back() - clipTimes.front()) >= 4.0 * (shotSpan + 24.0);
     if (!clipLarger) {
       if (!final) return false;
-      finish(shot, shotSamples, "Shot solve used" + reelNote +
+      finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot", "Shot solve used" + reelNote +
                                     " (whole-clip check unavailable in this host or clip)" + saved);
       return true;
     }
@@ -4494,12 +4805,12 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
     const int clipFrameCount = lastFrames;
     if (!clip.detected) {
       if (!final) return false;
-      finish(shot, shotSamples, "Shot solve used" + reelNote +
+      finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot", "Shot solve used" + reelNote +
                                     " (the whole clip could not be solved for a check)" + saved);
       return true;
     }
     if (!shot.detected && !shot.alreadyBalanced) {
-      finish(clip, clipSamples, "Whole clip: the shot could not be solved on its own" + reelNote + saved);
+      finish(clip, clipSamples, "whole clip", "Whole clip: the shot could not be solved on its own" + reelNote + saved);
       return true;
     }
     const fbdensity::UnfadeSettings shotSet = settingsOf(shot), clipSet = settingsOf(clip);
@@ -4523,13 +4834,13 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
     }
     const float limit = std::max(15.0f, 3.0f * typical);
     if (shotDiff > limit && !picks) {
-      finish(clip, clipSamples,
+      finish(clip, clipSamples, "whole clip",
              "Whole clip: the shot was the odd one out (differs " + fmt(shotDiff) +
                  " from the clip; clip frames typically " + fmt(typical) + ")" + reelNote + saved);
       return true;
     }
     if (shotDiff > limit) {
-      finish(shot, shotSamples,
+      finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot",
              "Shot solve kept because neutral picks are set (odd one out against the clip: differs " +
                  fmt(shotDiff) + ")" + reelNote + saved);
       return true;
@@ -4547,14 +4858,14 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
       fbdensity::NoiseAccumulator bnoise = clipNoise;
       OpticalDensityAnalysisResult blend = fbdensity::solveOpticalDensity(work, bnoise, bin);
       if (blend.detected) {
-        finish(blend, shotSamples,
+        finish(blend, shotSamples, "shot and clip",
                "Clip + shot balance: shot solved together with the whole clip at equal "
                "weight (shot differs " + fmt(shotDiff) + " vs typical " + fmt(typical) +
                    ", limit " + fmt(limit) + ")" + reelNote + saved);
         return true;
       }
     }
-    finish(shot, shotSamples,
+    finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot",
            std::string(picks ? "Shot solve kept because neutral picks are set: agrees with the whole clip (differs "
                              : "Shot: agrees with the whole clip (differs ") +
                fmt(shotDiff) + ", limit " + fmt(limit) + ")" + reelNote + saved);
@@ -4568,7 +4879,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
     fbreel::PeerCheck pc = fbreel::checkAgainstReel(shotSamples, shot, others, inputs, settingsOf);
     if (pc.checked) {
       if (pc.useReel && !(picks && shot.detected)) {
-        finish(pc.reel, shotSamples,
+        finish(pc.reel, shotSamples, "reel " + reel,
                shot.detected || shot.alreadyBalanced
                    ? "Reel balance used: the shot was the odd one out against " +
                          peersLabel + " (differs " + fmt(pc.shotDiff) +
@@ -4576,16 +4887,16 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
                    : "Reel balance used: the shot could not be solved on its own (" +
                          peersLabel + ")" + saved);
       } else if (pc.useReel) {
-        finish(shot, shotSamples,
+        finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot",
                "Shot solve kept because neutral picks are set (odd one out against " +
                    peersLabel + ": differs " + fmt(pc.shotDiff) + ")" + saved);
       } else if (pc.blended && !picks) {
-        finish(pc.blend, shotSamples,
+        finish(pc.blend, shotSamples, "shot and reel " + reel,
                "Reel + shot balance: shot solved together with " + peersLabel +
                    " at equal weight (shot differs " + fmt(pc.shotDiff) + " vs typical " +
                    fmt(pc.typical) + ", limit " + fmt(pc.limit) + ")" + saved);
       } else {
-        finish(shot, shotSamples,
+        finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot",
                std::string(picks ? "Shot solve kept because neutral picks are set: agrees with "
                                  : "Shot solve kept: agrees with ") +
                    peersLabel + " (differs " + fmt(pc.shotDiff) + " vs typical " +
@@ -4605,7 +4916,7 @@ FadedBalancerUnified::analyzeBalance(double time, int scope) {
   // timeline shot is its own clip, so a whole-clip check would only compare
   // the shot with itself.
   if (hostClipIsShot()) {
-    finish(shot, shotSamples, "Shot solve used" + reelNote +
+    finish(shot, shotSamples, shot.framesSampled == 1 ? "current frame" : "shot", "Shot solve used" + reelNote +
                                   " (in this host each shot only sees its own clip; balance more shots on the same Reel)" + saved);
     return out;
   }
@@ -4619,7 +4930,7 @@ std::string FadedBalancerUnified::currentReelName() {
   size_t a = name.find_first_not_of(" \t\r\n");
   size_t b = name.find_last_not_of(" \t\r\n");
   name = a == std::string::npos ? std::string() : name.substr(a, b - a + 1);
-  return name.empty() ? std::string("Reel 1") : name;
+  return name;
 }
 
 std::string FadedBalancerUnified::reelSummary(const std::string &reel,
@@ -4629,11 +4940,104 @@ std::string FadedBalancerUnified::reelSummary(const std::string &reel,
          reelSummaryTail(snap);
 }
 
-void FadedBalancerUnified::applyBalanceAnalysis(double time, int scope) {
+void FadedBalancerUnified::shotGradeError(const std::string &message) {
+  OFX::Log::error(true, "[DustBuster] %s", message.c_str());
+  try {
+    sendMessage(OFX::Message::eMessageWarning, "shotGrade", message);
+  } catch (const std::exception &) {
+    // The message suite is optional. The plug-in log above retains the reason.
+  }
+}
+
+void FadedBalancerUnified::solveShotBalance(double time, const fbmatch::RGB *pick) {
+  // A CUT in DIAMANT can sit inside one continuous input sequence. The
+  // host owns the filter range. Only the parked frame supplies evidence.
+  const auto balance = analyzeBalance(time, kScopeFrame, pick);
+  const auto &result = balance.result;
+  if (!result.detected && !result.alreadyBalanced)
+    throw std::runtime_error("Insufficient evidence. Park on a representative frame with detail and try again.");
+  const auto solved = fbshot::fromSolve(result);
+  const auto text = fbshot::encode(solved);
+  fbshot::readBalance(text);
+  std::string base;
+  if (_shotBalance) _shotBalance->getValueAtTime(time, base);
+  {
+    std::lock_guard<PluginMutex> lock(_liveGradeMutex);
+    _liveBalance = solved;
+    _liveBalanceText = text;
+    _liveBalanceBaseText = base;
+    _hasLiveBalance = true;
+  }
+  try {
+    fbshot::copyGrade(text);
+    OFX::Log::print("[DustBuster] Calculated Auto Balance from OFX frame %.0f and copied to clipboard (Ctrl+V in Shot Balance to save).", time);
+  } catch (const std::exception &e) {
+    OFX::Log::print("[DustBuster] Calculated Auto Balance from OFX frame %.0f (auto-copy skipped: %s; press Copy Balance to copy).", time, e.what());
+  }
+}
+
+void FadedBalancerUnified::copyActiveShotBalance(double time) {
+  std::string text;
+  if (_shotBalance) _shotBalance->getValueAtTime(time, text);
+  {
+    std::lock_guard<PluginMutex> lock(_liveGradeMutex);
+    if (_hasLiveBalance && text == _liveBalanceBaseText && !_liveBalanceText.empty())
+      text = _liveBalanceText;
+  }
+  if (text.empty())
+    throw std::runtime_error("Run Auto Balance or Pick Neutral first, then press Copy Balance.");
+  fbshot::readBalance(text);
+  fbshot::copyGrade(text);
+  OFX::Log::print("[DustBuster] Copied Auto Balance to clipboard.");
+}
+
+void FadedBalancerUnified::pickNeutralAtPosition(double time) {
+  try {
+    std::unique_ptr<OFX::Image> image(_srcClip->fetchImage(time));
+    if (!image) throw std::runtime_error("Source frame unavailable.");
+    double x, y;
+    fetchDouble2DParam("neutralPosition")->getValue(x, y);
+    const auto bounds = image->getBounds();
+    const auto scale = image->getRenderScale();
+    const int w = bounds.x2 - bounds.x1, h = bounds.y2 - bounds.y1;
+    // Hosts without normalized defaults use the centre until a position is entered.
+    const bool useCenter = x == -1. && y == -1.;
+    // DIAMANT exposes a plain number pair. New picks use fractions of the
+    // image. Older projects with a pixel position still use canonical coordinates.
+    const bool fractions = _shotBalance && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    const double px = useCenter ? w * .5 : fractions ? x * (w - 1)
+                                                       : x * scale.x / image->getPixelAspectRatio() - bounds.x1;
+    const double py = useCenter ? h * .5 : fractions ? y * (h - 1) : y * scale.y - bounds.y1;
+    if (!(px >= 0 && px < w && py >= 0 && py < h))
+      throw std::runtime_error("Place the neutral point inside the image.");
+    auto read = [&](int sx, int sy, fbmatch::RGB &rgb) {
+      float rgba[4];
+      auto ptr = image->getPixelAddress(bounds.x1 + sx, bounds.y1 + sy);
+      if (!ptr || !readHostPixelAsFloat(ptr, image->getPixelDepth(), image->getPixelComponents(), rgba)
+          || !(rgba[3] > .01f)) return false;
+      rgb = {rgba[0], rgba[1], rgba[2]};
+      return std::all_of(rgb.begin(), rgb.end(), [](float c) { return std::isfinite(c); });
+    };
+    const auto pick = fbmatch::samplePatch(w, h, px / w, py / h, read);
+    if (*std::min_element(pick.begin(), pick.end()) <= 1e-5f)
+      throw std::runtime_error("Choose a lighter neutral with detail in every channel.");
+    image.reset();
+    if (_shotBalance) { solveShotBalance(time, &pick); return; }
+    int scope = kScopeAuto;
+    _analysisScope->getValue(scope);
+    applyBalanceAnalysis(time, scope, &pick);
+  } catch (const std::exception &e) {
+    if (_shotBalance) shotGradeError(e.what());
+    else _analysisStatus->setValue(std::string("Pick ignored. ") + e.what());
+  }
+}
+
+void FadedBalancerUnified::applyBalanceAnalysis(double time, int scope, const fbmatch::RGB *pick) {
   if (_isAnalyzingFrame) return;
   _isAnalyzingFrame = true;
+  bool editOpen = false;
   try {
-    const BalanceAnalysis balance = analyzeBalance(time, scope);
+    const BalanceAnalysis balance = analyzeBalance(time, scope, pick);
     const OpticalDensityAnalysisResult &analysis = balance.result;
     std::ostringstream status;
     status << balance.levelNote << " | " << analysis.statusMessage;
@@ -4644,7 +5048,17 @@ void FadedBalancerUnified::applyBalanceAnalysis(double time, int scope) {
       else
         status << " | Colour stretch limit off";
     }
-    _analysisStatus->setValue(status.str());
+    if (!analysis.detected && !analysis.alreadyBalanced) {
+      _analysisStatus->setValue("Insufficient evidence. Balance unchanged. Try another frame.");
+      OFX::Log::print("[AutoBalance] %s", status.str().c_str());
+      _isAnalyzingFrame = false;
+      return;
+    }
+    beginEditBlock("Auto Balance");
+    editOpen = true;
+    if (pick && analysis.detected) _neutralHint->setValue((*pick)[0], (*pick)[1], (*pick)[2]);
+    _analysisStatus->setValue(analysis.detected ? "Balanced using " + balance.scopeLabel + "."
+                                               : "Source already balanced.");
     _dyeHealthStatus->setValue(analysis.healthMessage);
     _dyeHealthEstimate->setValue(
         analysis.dyeHealth[0], analysis.dyeHealth[1], analysis.dyeHealth[2]);
@@ -4697,13 +5111,17 @@ void FadedBalancerUnified::applyBalanceAnalysis(double time, int scope) {
         if (curGuard < 0.65) _shadowNoiseGuard->setValue(0.65);
       }
     }
+    endEditBlock();
+    editOpen = false;
     OFX::Log::print("[AutoBalance] %s | %s", status.str().c_str(),
                     analysis.healthMessage.c_str());
   } catch (const std::exception &error) {
+    if (editOpen) { endEditBlock(); editOpen = false; }
     _analysisStatus->setValue(std::string("Analysis failed: ") + error.what());
     _dyeHealthStatus->setValue("Analysis failed");
     OFX::Log::error(true, "[AutoBalance] Failed: %s", error.what());
   } catch (...) {
+    if (editOpen) { endEditBlock(); editOpen = false; }
     _analysisStatus->setValue("Analysis failed with an unknown error");
     _dyeHealthStatus->setValue("Analysis failed");
     OFX::Log::error(true, "[AutoBalance] Failed with an unknown error");
@@ -4720,6 +5138,81 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     return;
   }
 
+  // Fusion can send a static-parameter edit before a playhead time exists.
+  // Fetching that sentinel as a frame can stall the host during project save.
+  const bool balanceRequest = p_ParamName == "autoBalanceFrame" || p_ParamName == "sampleNeutralPosition";
+  const bool matchRequest = p_ParamName == "captureFrameMatch" || p_ParamName == "autoDetectMatchPatch" ||
+                            p_ParamName == "matchPatch1TargetPreset";
+  if (_shotBalance && (balanceRequest || p_ParamName == "captureFrameMatch") &&
+      p_Args.reason != OFX::eChangeUserEdit) return;
+  if (balanceRequest || matchRequest) {
+    bool available = std::isfinite(p_Args.time) && _srcClip->isConnected();
+    // DustBuster's cut markers do not make new OFX clips. Its reported
+    // input range can exclude the actual playhead. Fetch the parked image.
+    if (available && !_shotBalance) {
+      try {
+        const auto range = _srcClip->getFrameRange();
+        if (std::isfinite(range.min) && std::isfinite(range.max) && range.min <= range.max)
+          available = p_Args.time >= range.min && p_Args.time <= range.max;
+      } catch (const std::exception &) {
+        // A host can provide the current image without advertising a range.
+      }
+    }
+    if (!available) {
+      auto *status = balanceRequest ? _analysisStatus : fetchStringParam("referenceStatus");
+      if (_shotBalance && p_Args.reason == OFX::eChangeUserEdit &&
+          (balanceRequest || p_ParamName == "captureFrameMatch"))
+        shotGradeError("No current source frame. Park on the shot and try again.");
+      else status->setValue("No current source frame. Park on the shot and try again.");
+      return;
+    }
+  }
+
+  if (_shotBalance && (p_ParamName == "autoBalanceFrame" || p_ParamName == "captureFrameMatch")) {
+    try {
+      if (p_ParamName == "autoBalanceFrame") {
+        solveShotBalance(p_Args.time);
+      } else {
+        fbmatch::WholeFrameFit fit{};
+        _match.capture(_srcClip, p_Args.time, true, false, &fit);
+        _match.setLiveMatch(fit, p_Args.time);
+        try {
+          fbshot::copyGrade(fbshot::encode(fit));
+          OFX::Log::print("[DustBuster] Calculated reference fit from OFX frame %.0f, %d/12 hue sectors, and copied to clipboard (Ctrl+V in Shot Match to save).",
+                          p_Args.time, fit.hue.matchedSectors);
+        } catch (const std::exception &e) {
+          OFX::Log::print("[DustBuster] Calculated reference fit from OFX frame %.0f, %d/12 hue sectors (auto-copy skipped: %s; press Copy Reference Match to copy).",
+                          p_Args.time, fit.hue.matchedSectors, e.what());
+        }
+      }
+    } catch (const std::exception &e) { shotGradeError(e.what()); }
+    return;
+  }
+  if (_shotBalance && (p_ParamName == "copyShotBalance" || p_ParamName == "copyShotMatch")) {
+    if (p_Args.reason != OFX::eChangeUserEdit) return;
+    try {
+      if (p_ParamName == "copyShotBalance") {
+        copyActiveShotBalance(p_Args.time);
+      } else {
+        const std::string text = _match.copyableMatchText(p_Args.time);
+        if (text.empty())
+          throw std::runtime_error("Run Match Whole Frame first, then press Copy Reference Match.");
+        fbshot::copyGrade(text);
+        OFX::Log::print("[DustBuster] Copied reference match to clipboard.");
+      }
+    } catch (const std::exception &e) { shotGradeError(e.what()); }
+    return;
+  }
+  if (_shotBalance && p_ParamName == "dustShotBalance") {
+    std::lock_guard<PluginMutex> lock(_liveGradeMutex);
+    _hasLiveBalance = false;
+    _liveBalanceBaseText.clear();
+    return;
+  }
+  if (_shotBalance && p_ParamName == "dustShotMatch") {
+    _match.clearLiveMatch();
+    return;
+  }
   if (p_ParamName == "pickMatchInViewer") {
     auto picker = _match.images();
     auto *host = OFX::getImageEffectHostDescription();
@@ -4737,31 +5230,134 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     return;
   }
   // Only a user's choice fills the swatch; preset loads restore saved values.
-  if (p_ParamName.rfind("matchPatch", 0) == 0 &&
-      p_ParamName.find("TargetPreset") != std::string::npos) {
-    if (p_Args.reason != OFX::eChangeUserEdit)
+  if (p_ParamName.rfind("matchPatch", 0) == 0 && p_ParamName.size() > 11 &&
+      p_ParamName[10] >= '1' && p_ParamName[10] <= '4') {
+    const int patchIdx = p_ParamName[10] - '1';
+    const std::string suffix = p_ParamName.substr(11);
+    if (suffix == "TargetPreset") {
+      if (p_Args.reason != OFX::eChangeUserEdit) return;
+      _isAnalyzingFrame = true;
+      try {
+        _match.applyTargetPreset(p_ParamName.substr(0, 11), _srcClip, p_Args.time);
+      } catch (...) {}
+      _isAnalyzingFrame = false;
       return;
-    _match.applyTargetPreset(p_ParamName.substr(0, p_ParamName.size() - 12));
+    }
+    if (suffix == "Source") {
+      if (p_Args.reason != OFX::eChangeUserEdit) return;
+      _isAnalyzingFrame = true;
+      try {
+        _match.onSourceEdited(patchIdx, _srcClip, p_Args.time);
+      } catch (...) {}
+      _isAnalyzingFrame = false;
+      return;
+    }
+    if (suffix == "Target") {
+      if (p_Args.reason != OFX::eChangeUserEdit) return;
+      _isAnalyzingFrame = true;
+      try {
+        _match.onTargetEdited(patchIdx, _srcClip, p_Args.time);
+      } catch (...) {}
+      _isAnalyzingFrame = false;
+      return;
+    }
+  }
+  if (p_ParamName == "autoDetectMatchPatch") {
+    _isAnalyzingFrame = true;
+    try {
+      _match.autoDetectPatch(0, _srcClip, p_Args.time, true);
+    } catch (...) {}
+    _isAnalyzingFrame = false;
+    return;
+  }
+  if (p_ParamName == "referenceSplitPreview") {
+    if (p_Args.reason == OFX::eChangeUserEdit) {
+      bool on = false;
+      _referenceSplitPreview->getValue(on);
+      auto *status = fetchStringParam("referenceStatus");
+      if (on) {
+        const std::string path = _match.effectiveStillPath(p_Args.time);
+        const bool hasRef = !path.empty() || (_match.reference && _match.reference->isConnected());
+        status->setValue(
+            hasRef
+                ? "Reference split active: eyedropper Sample Colour on the left and Target Colour on the right, then turn off Show Reference Split."
+                : "Choose a Reference Still (PNG or JPEG) first to view the side-by-side split.");
+      } else {
+        status->setValue("Reference split closed.");
+      }
+    }
+    return;
+  }
+  if (p_ParamName == "chooseReferenceStill") {
+    if (p_Args.reason != OFX::eChangeUserEdit) return;
+    auto *status = fetchStringParam("referenceStatus");
+    try {
+      std::string picked;
+      const std::string current = _match.effectiveStillPath(p_Args.time);
+      if (!fbfile::pickReferenceStill(current, picked)) return;
+      _match.closePicker();
+      fetchStringParam("referenceFile")->setValue(picked);
+      _match.setChosenStillPath(picked);
+      const std::string msg = "Selected reference still: " + fbfile::displayName(picked) + ". Press Match Whole Frame.";
+      status->setValue(msg);
+      OFX::Log::print("[FadedBalancerUnified] %s (%s)", msg.c_str(), picked.c_str());
+    } catch (const std::exception &e) {
+      if (_shotBalance) shotGradeError(e.what());
+      else status->setValue(e.what());
+    }
+    return;
+  }
+  if (p_ParamName == "chooseCubePath") {
+    if (p_Args.reason != OFX::eChangeUserEdit) return;
+    auto *status = fetchStringParam("referenceStatus");
+    try {
+      std::string picked;
+      const std::string current = _match.effectiveCubePath(p_Args.time);
+      if (!fbfile::pickCubeSavePath(current, picked)) return;
+      fetchStringParam("referenceCubePath")->setValue(picked);
+      _match.setChosenCubePath(picked);
+      const std::string msg = "LUT output: " + fbfile::displayName(picked) + ". Press Export LUT.";
+      status->setValue(msg);
+      OFX::Log::print("[FadedBalancerUnified] %s (%s)", msg.c_str(), picked.c_str());
+    } catch (const std::exception &e) {
+      if (_shotBalance) shotGradeError(e.what());
+      else status->setValue(e.what());
+    }
     return;
   }
   if (p_ParamName == "referenceFile" || p_ParamName == "referenceEncoding") {
     _match.closePicker();
+    if (p_ParamName == "referenceFile") {
+      if (!_shotBalance && p_Args.reason == OFX::eChangeUserEdit)
+        _match.clearChosenStillPath();
+      else
+        _match.invalidateStillCache();
+    }
     if (p_ParamName == "referenceEncoding")
       _match.refreshTargetPresets();
     return;
   }
-  if (p_ParamName == "referenceStatus" || p_ParamName == "referenceCubePath" ||
+  if (p_ParamName == "referenceCubePath") {
+    if (!_shotBalance && p_Args.reason == OFX::eChangeUserEdit)
+      _match.clearChosenCubePath();
+    return;
+  }
+  if (p_ParamName == "referenceStatus" ||
       p_ParamName == "matchSourcePoint" ||
       p_ParamName == "matchReferencePoint" || p_ParamName == "matchSlot" ||
       p_ParamName == "matchSourceArea" || p_ParamName == "matchReferenceArea")
     return;
   if (p_ParamName == "exportMatchCube") {
-    _match.exportCube(p_Args.time);
+    _match.exportCube(p_Args.time, p_Args.reason == OFX::eChangeUserEdit);
     return;
   }
   if (p_ParamName == "captureFrameMatch" ||
       p_ParamName == "captureMatchPatch") {
     _match.capture(_srcClip, p_Args.time, p_ParamName == "captureFrameMatch");
+    return;
+  }
+  if (p_ParamName == "sampleNeutralPosition") {
+    pickNeutralAtPosition(p_Args.time);
     return;
   }
   if (p_ParamName == "autoBalanceFrame") {
@@ -4782,6 +5378,7 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
   }
   if (p_ParamName == "clearReelMemory") {
     const std::string reel = currentReelName();
+    if (reel.empty()) { _analysisStatus->setValue("Enter the name of the reel to clear."); return; }
     const bool ok = fbreel::Store::instance().clear(reel);
     _analysisStatus->setValue(ok ? "Reel '" + reel + "' memory cleared on this computer"
                                  : "Reel '" + reel + "' memory cleared, but its file could not be removed");
@@ -4790,12 +5387,17 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
   if (p_ParamName == "reelName") {
     if (p_Args.reason == OFX::eChangeUserEdit) {
       const std::string reel = currentReelName();
-      _analysisStatus->setValue("Reel set: " + reelSummary(reel, fbreel::Store::instance().load(reel)));
+      _analysisStatus->setValue(reel.empty() ? "Reel sharing off."
+          : "Using " + reelSummary(reel, fbreel::Store::instance().load(reel)));
     }
     return;
   }
   if (p_ParamName == "resetAutoUnfade") {
     resetAutoUnfadeSolution();
+    return;
+  }
+  if (p_ParamName == "clearManualSettings") {
+    clearHiddenManualSettings();
     return;
   }
   if (p_ParamName == "analyzeShot") {
@@ -4838,6 +5440,9 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
     return;
   }
   if (p_ParamName == "neutralHint" || p_ParamName == "neutralPick2") {
+    // DIAMANT replays parameter values as user edits during renders.
+    if (_shotBalance) return;
+    if (p_Args.reason != OFX::eChangeUserEdit) return;
     // A new neutral pick re-runs Balance at the chosen scope.
     double hr = 0.0, hg = 0.0, hb = 0.0;
     (p_ParamName == "neutralHint" ? _neutralHint : _neutralPick2)
@@ -4856,6 +5461,8 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
   if (p_ParamName == "toneEndpoints" || p_ParamName == "toneWhite" ||
       p_ParamName == "toneHighlights" || p_ParamName == "toneMids" ||
       p_ParamName == "toneShadows" || p_ParamName == "toneBlack") {
+    // DIAMANT restores the explicit tone switch along with these hidden rows.
+    if (_shotBalance) return;
     // Editing the balance by hand turns the tone curve on.
     if (p_Args.reason == OFX::eChangeUserEdit && !_toneBalanceOn->getValue()) {
       _isAnalyzingFrame = true;
@@ -4983,6 +5590,11 @@ void FadedBalancerUnified::getClipPreferences(OFX::ClipPreferencesSetter &p_Args
 bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
                                       OFX::Clip *&identityClip,
                                       double &identityTime) {
+  if (_referenceSplitPreview && _referenceSplitPreview->getValueAtTime(p_Args.time)) return false;
+  if (_shotBalance) {
+    fbshot::Balance saved;
+    if (savedBalanceAt(p_Args.time, saved)) return false;
+  }
   const auto match = _match.settings(p_Args.time);
   if (match.coverage || (match.mix > 0 && (match.count || match.palette > 0))) return false;
   if (neutralEndpointsAt(p_Args.time).on) return false;
@@ -5056,26 +5668,10 @@ bool FadedBalancerUnified::isIdentity(const OFX::IsIdentityArguments &p_Args,
 
   bool outputToCineon = _outputToCineon->getValueAtTime(p_Args.time);
 
-  int workflowMode = 0;
-  _workflowMode->getValueAtTime(p_Args.time, workflowMode);
-  double autoUnfadeStrength = _autoUnfadeStrength->getValueAtTime(p_Args.time);
-  double densityCrosstalk = _densityCrosstalk->getValueAtTime(p_Args.time);
-  double dBaseR = 0.0, dBaseG = 0.0, dBaseB = 0.0;
-  double dGainR = 1.0, dGainG = 1.0, dGainB = 1.0;
-  double dGammaR = 1.0, dGammaG = 1.0, dGammaB = 1.0;
-  _densityBaseOffset->getValueAtTime(p_Args.time, dBaseR, dBaseG, dBaseB);
-  _densityDyeGain->getValueAtTime(p_Args.time, dGainR, dGainG, dGainB);
-  _densityMidGamma->getValueAtTime(p_Args.time, dGammaR, dGammaG, dGammaB);
-
+  const auto density = densitySettingsAt(p_Args.time);
   const double epsilon = 1e-6;
-  const bool densityIsIdentity =
-      (workflowMode == 2) ||
-      (std::abs(autoUnfadeStrength) < epsilon) ||
-      (std::abs(dBaseR) < epsilon && std::abs(dBaseG) < epsilon && std::abs(dBaseB) < epsilon &&
-       std::abs(dGainR - 1.0) < epsilon && std::abs(dGainG - 1.0) < epsilon && std::abs(dGainB - 1.0) < epsilon &&
-       std::abs(dGammaR - 1.0) < epsilon && std::abs(dGammaG - 1.0) < epsilon && std::abs(dGammaB - 1.0) < epsilon &&
-       std::abs(densityCrosstalk) < epsilon &&
-       !toneBalanceAt(p_Args.time).on);
+  const bool densityIsIdentity = density.workflowMode == 2 ||
+      std::abs(density.strength) < epsilon || fbdensity::isIdentity(density);
 
   // Check if all parameters are at their defaults
   if (densityIsIdentity &&
@@ -5185,24 +5781,11 @@ namespace {
         hostName.find("VEGAS") != std::string::npos ||
         hostName.find("Nuke") != std::string::npos ||
         hostName.find("NUKE") != std::string::npos ||
-        hostName.find("DIAMANT") != std::string::npos ||
-        hostName.find("Diamant") != std::string::npos ||
-        hostName.find("Dustbuster") != std::string::npos ||
-        hostName.find("DustBuster") != std::string::npos;
+        isDiamantHost();
 
     OFX::Log::print("[FadedBalancerUnified] usesCompatibilityLayout: Plain compatibility labels %s",
                     compatible ? "enabled" : "disabled");
     return compatible;
-  }
-
-  // Hosts that present OFX page parameters as tabs.
-  bool usesTabbedPages() {
-    OFX::ImageEffectHostDescription* hostDesc = OFX::getImageEffectHostDescription();
-    if (!hostDesc) return false;
-    const std::string &h = hostDesc->hostName;
-    return h.find("Natron") != std::string::npos ||
-           h.find("nuke") != std::string::npos || h.find("Nuke") != std::string::npos ||
-           h.find("NUKE") != std::string::npos;
   }
 
   // Label helper retained for descriptors that choose their labels directly.
@@ -5413,24 +5996,19 @@ public:
     OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - Output clip defined (RGB/RGBA)");
 
     // Host-adaptive UI: restoration/compositing hosts use plain labels and
-    // lightweight section separators. Every Pro control remains visible.
-    bool useCompatibilityLayout = usesCompatibilityLayout();
+    // lightweight section separators instead of groups.
+    const bool useCompatibilityLayout = usesCompatibilityLayout();
+    // DustBuster persists operator-entered grades on its own filter ranges.
+    const bool dustBuster = isDiamantHost();
 
-    // Page 1 "Balance" holds the everyday controls and fits one screen; page
-    // 2 "Expert" holds every other control. Natron and Nuke show OFX pages as
-    // tabs. Other hosts (Resolve shows one list; Phoenix does not handle
-    // several pages well) get one page with the expert controls after the
-    // main ones: inside one collapsed "Expert controls" group where groups are
-    // used, after an "Expert controls" separator in plain-label hosts.
-    const bool tabbedPages = usesTabbedPages();
-    OFX::Log::print("[FadedBalancerUnified] Factory::describeInContext() - %s",
-                    tabbedPages ? "Balance and Expert tabs" : "single page, Expert group last");
-    OFX::PageParamDescriptor *mainPage =
-        p_Desc.definePageParam(tabbedPages ? "Balance" : "Controls");
-    OFX::PageParamDescriptor *expertPage =
-        tabbedPages ? p_Desc.definePageParam("Expert") : mainPage;
+    // The automatic edition uses one ordered page of tasks that reads the same in
+    // every host, including Phoenix and DIAMANT, which show no tabs or groups.
+    // Manual correction lives in the Faded Balancer DCTL. Its controls, and
+    // the expert solver controls, stay defined here as secret parameters with
+    // their original IDs so older projects load and render unchanged.
+    OFX::PageParamDescriptor *mainPage = p_Desc.definePageParam("Controls");
     OFX::PageParamDescriptor *currentPage = mainPage;
-    OFX::GroupParamDescriptor *expertParent = nullptr;
+    bool hideSection = false;
 
     OFX::GroupParamDescriptor *activeGroup = nullptr;
     auto addToPage = [&](OFX::ParamDescriptor *param) {
@@ -5441,6 +6019,10 @@ public:
       if (OFX::BaseDoubleParamDescriptor *doubleParam =
               dynamic_cast<OFX::BaseDoubleParamDescriptor *>(param)) {
         doubleParam->setDigits(3);
+      }
+      if (hideSection) {
+        param->setIsSecret(true);
+        return;
       }
       if (activeGroup && param != activeGroup) {
         param->setParent(*activeGroup);
@@ -5454,6 +6036,7 @@ public:
                           const char *richLabel, const char *hint,
                           bool openByDefault) {
       activeGroup = nullptr;
+      if (hideSection) return;
       if (useCompatibilityLayout) {
         std::string sep = std::string("--- ") + cleanLabel + " ---";
         std::string paramName = "sectionLabel_" + std::string(id);
@@ -5471,241 +6054,27 @@ public:
       grp->setHint(hint);
       grp->setOpen(openByDefault);
       addToPage(grp);
-      if (expertParent) grp->setParent(*expertParent);
       activeGroup = grp;
     };
 
-    auto beginExpert = [&]() {
+    // Everything after this is defined but hidden (see above).
+    auto beginHidden = [&]() {
       activeGroup = nullptr;
-      currentPage = expertPage;
-      if (tabbedPages) return;
-      if (useCompatibilityLayout) {
-        auto *sep = p_Desc.defineBooleanParam("sectionLabel_expertControls");
-        sep->setLabels("=== Expert controls ===", "=== Expert controls ===",
-                       "=== Expert controls ===");
-        sep->setScriptName("sectionLabel_expertControls");
-        sep->setDefault(false);
-        sep->setEnabled(false);
-        sep->setEvaluateOnChange(false);
-        addToPage(sep);
-        return;
-      }
-      expertParent = p_Desc.defineGroupParam("expertGroup");
-      expertParent->setLabels("Expert controls", "Expert controls", "Expert controls");
-      expertParent->setHint("Every other control: solver settings, reference "
-                            "matching details, inspection, legacy density "
-                            "values, manual grading, channel operations and presets.");
-      expertParent->setOpen(false);
-      addToPage(expertParent);
+      hideSection = true;
+    };
+    auto endHidden = [&]() {
+      activeGroup = nullptr;
+      hideSection = false;
     };
 
     auto setPhoenixLabel = [&](OFX::ParamDescriptor *param, const char *label) {
       param->setLabels(label, label, label);
     };
 
-    // Historical builds hid several Pro controls in Phoenix. That contradicted
-    // the Pro capability contract and made grades harder to inspect across
-    // hosts, so all parameters are now exposed everywhere.
     auto addProParam = [&](OFX::ParamDescriptor *param) {
       addToPage(param);
     };
 
-    // ========== PAGE 1: BALANCE (fits one screen) ==========
-    beginGroup("quickRestoreGroup", "Auto balance", "Auto balance", "", true);
-    {
-      auto *p=p_Desc.definePushButtonParam("autoBalanceFrame");
-      p->setLabels("Balance","Balance","Balance");
-      p->setHint("Analyse at the scope chosen below and fill every Auto balance "
-                 "value on this page. Each value stays editable; the status line "
-                 "says which level was used and why.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineChoiceParam("analysisScope");
-      p->setLabels("Analyse from", "Analyse from", "Analyse from");
-      p->setScriptName("analysisScope");
-      p->appendOption("Auto (shot, checked against the reel)");
-      p->appendOption("Current frame");
-      p->appendOption("Shot");
-      p->appendOption("Whole reel/clip");
-      p->setDefault(0);
-      p->setAnimates(false);
-      p->setEvaluateOnChange(false);
-      p->setHint("Auto solves the shot (stopping at cuts) together with the "
-                 "reel at equal weight: the whole clip when the host gives the "
-                 "plug-in the whole reel (Natron, Nuke), otherwise the shots "
-                 "already balanced in the same Reel (3 or more). An odd-one-out "
-                 "shot takes the reel alone; neutral picks keep the shot's own "
-                 "solve. Current frame and Shot use that level alone; Whole "
-                 "reel/clip pools the saved shots of the Reel (3 or more) or "
-                 "else the whole clip.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineStringParam("reelName");
-      p->setLabels("Reel", "Reel", "Reel");
-      p->setScriptName("reelName");
-      p->setStringType(OFX::eStringTypeSingleLine);
-      p->setDefault("Reel 1");
-      p->setAnimates(false);
-      p->setEvaluateOnChange(false);
-      p->setHint("Shots with the same Reel name share a memory: every Balance "
-                 "saves a compact copy of the shot's analysis, and Auto checks "
-                 "each new shot against the shots saved before it. Use one "
-                 "name per print reel. Saved on this computer and kept across "
-                 "restarts.");
-      addToPage(p);
-    }
-    {
-      OFX::StringParamDescriptor *param =
-          p_Desc.defineStringParam("analysisStatus");
-      param->setLabels("Analysis Status", "Analysis Status", "Analysis Status");
-      param->setScriptName("analysisStatus");
-      param->setStringType(OFX::eStringTypeLabel);
-      param->setDefault("Not analyzed");
-      param->setAnimates(false);
-      param->setEnabled(false);
-      param->setEvaluateOnChange(false);
-      addToPage(param);
-    }
-    {
-      OFX::RGBParamDescriptor *param =
-          p_Desc.defineRGBParam("neutralHint");
-      param->setLabels("Neutral pick 1", "Neutral pick 1", "Neutral pick 1");
-      param->setScriptName("neutralHint");
-      param->setDefault(0.0, 0.0, 0.0);
-      param->setRange(0.0, 0.0, 0.0, 16.0, 16.0, 16.0);
-      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-      param->setHint("Optional: eyedrop the source colour of something that should be grey, white or black. Balance re-runs and bends the curve near that brightness so it lands exactly on neutral. Leave at (0,0,0) for fully automatic.");
-      addToPage(param);
-    }
-    {
-      OFX::RGBParamDescriptor *param =
-          p_Desc.defineRGBParam("neutralPick2");
-      param->setLabels("Neutral pick 2", "Neutral pick 2", "Neutral pick 2");
-      param->setScriptName("neutralPick2");
-      param->setDefault(0.0, 0.0, 0.0);
-      param->setRange(0.0, 0.0, 0.0, 16.0, 16.0, 16.0);
-      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-      param->setHint("Optional second pick, ideally at a different brightness from pick 1 (one light, one dark): eyedrop the source colour of something that should be grey, white or black. Balance re-runs and bends the curve near that brightness so it lands exactly on neutral. Leave at (0,0,0) for fully automatic.");
-      addToPage(param);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneEndpoints");
-      p->setLabels("White / black point", "White / black point", "White / black point");
-      p->setScriptName("toneEndpoints");
-      p->setDimensionLabels("White", "Black");
-      p->setDefault(1.0, 0.01);
-      p->setRange(1e-4, 1e-4, 65504.0, 65504.0);
-      p->setDisplayRange(0.0, 0.0, 1.0, 1.0);
-      p->setIncrement(0.001);
-      p->setHint("Measured source green level of the shot's white and black. "
-                 "The five tones below sit evenly between them in density.");
-      addToPage(p);
-      p->setDigits(4);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneWhite");
-      p->setLabels("White", "White", "White");
-      p->setScriptName("toneWhite");
-      p->setDimensionLabels("Warm", "Magenta");
-      p->setDefault(0.0, 0.0);
-      p->setRange(-400.0, -400.0, 400.0, 400.0);
-      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
-      p->setIncrement(0.1);
-      p->setHint("Balance at the white: warm (+) / cool (-) and magenta (+) / "
-                 "green (-), in density x 100. Balance fills it; edit freely.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneHighlights");
-      p->setLabels("Highlights", "Highlights", "Highlights");
-      p->setScriptName("toneHighlights");
-      p->setDimensionLabels("Warm", "Magenta");
-      p->setDefault(0.0, 0.0);
-      p->setRange(-400.0, -400.0, 400.0, 400.0);
-      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
-      p->setIncrement(0.1);
-      p->setHint("Balance at the highlights: warm (+) / cool (-) and magenta (+) / "
-                 "green (-), in density x 100. Balance fills it; edit freely.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneMids");
-      p->setLabels("Mids", "Mids", "Mids");
-      p->setScriptName("toneMids");
-      p->setDimensionLabels("Warm", "Magenta");
-      p->setDefault(0.0, 0.0);
-      p->setRange(-400.0, -400.0, 400.0, 400.0);
-      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
-      p->setIncrement(0.1);
-      p->setHint("Balance at the mid tones: warm (+) / cool (-) and magenta (+) / "
-                 "green (-), in density x 100. Balance fills it; edit freely.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneShadows");
-      p->setLabels("Shadows", "Shadows", "Shadows");
-      p->setScriptName("toneShadows");
-      p->setDimensionLabels("Warm", "Magenta");
-      p->setDefault(0.0, 0.0);
-      p->setRange(-400.0, -400.0, 400.0, 400.0);
-      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
-      p->setIncrement(0.1);
-      p->setHint("Balance at the shadows: warm (+) / cool (-) and magenta (+) / "
-                 "green (-), in density x 100. Balance fills it; edit freely.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineDouble2DParam("toneBlack");
-      p->setLabels("Black", "Black", "Black");
-      p->setScriptName("toneBlack");
-      p->setDimensionLabels("Warm", "Magenta");
-      p->setDefault(0.0, 0.0);
-      p->setRange(-400.0, -400.0, 400.0, 400.0);
-      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
-      p->setIncrement(0.1);
-      p->setHint("Balance at the black: warm (+) / cool (-) and magenta (+) / "
-                 "green (-), in density x 100. Balance fills it; edit freely.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineDoubleParam("toneChromaLimit");
-      p->setLabels("Colour stretch limit", "Colour stretch limit", "Colour stretch limit");
-      p->setScriptName("toneChromaLimit");
-      p->setDefault(3.0);
-      p->setRange(0.0, 12.0);
-      p->setDisplayRange(0.0, 12.0);
-      p->setIncrement(0.1);
-      p->setHint("Greys always follow the full curve; a colour's distance from "
-                 "grey is stretched at most this many times, which keeps bright "
-                 "skin and lamps from going pink on badly faded channels. 0 = off.");
-      addToPage(p);
-    }
-    {
-      OFX::DoubleParamDescriptor *param =
-          p_Desc.defineDoubleParam("autoUnfadeStrength");
-      param->setLabels("Restoration Strength", "Restoration Strength", "Restoration Strength");
-      param->setScriptName("autoUnfadeStrength");
-      param->setDefault(1.0);
-      param->setRange(0.0, 1.0);
-      param->setDisplayRange(0.0, 1.0);
-      param->setIncrement(0.001);
-      param->setDoubleType(OFX::eDoubleTypeScale);
-      param->setHint("Master blend of the automated optical-density restoration");
-      addToPage(param);
-    }
-    {
-      OFX::PushButtonParamDescriptor *param =
-          p_Desc.definePushButtonParam("resetAutoUnfade");
-      param->setLabels("Reset Auto Solution", "Reset Auto Solution", "Reset Auto Solution");
-      param->setScriptName("resetAutoUnfade");
-      param->setHint("Clear the solved optical-density restoration back to identity");
-      addToPage(param);
-    }
-
-    beginGroup("targetMatchGroup", "Target matching", "Target matching",
-               "Match colours to a reference still or to built-in targets such as skin.", true);
     OFX::GroupParamDescriptor *referenceGroup = nullptr;
     auto labelMatch = [&](OFX::ParamDescriptor *p, const std::string &label) {
       p->setLabels(label, label, label);
@@ -5751,53 +6120,420 @@ public:
         beginGroup(id.c_str(), label.c_str(), label.c_str(), "", false);
     };
 
-    auto *file = p_Desc.defineStringParam("referenceFile");
-    file->setStringType(eStringTypeFilePath);
-    file->setFilePathExists(true);
-    file->setAnimates(false);
-    file->setEvaluateOnChange(false);
-    file->setHint("Choose a PNG or JPEG. Clear the path to sample a connected "
-                  "Reference input.");
-    labelMatch(file, "Reference still");
-    labelMatch(p_Desc.definePushButtonParam("captureFrameMatch"),
-               "Match whole frame");
-    auto *pick = p_Desc.definePushButtonParam("pickMatchInViewer");
-    pick->setHint(
-        "Run Balance first on faded footage. Pick from the "
-        "Auto Balance preview on the left and the reference on the right, "
-        "then Save patch pair. Press again to close.");
-    labelMatch(pick, "Pick in viewer");
-    labelMatch(p_Desc.definePushButtonParam("captureMatchPatch"),
-               "Save patch pair");
-    {
-        auto *t = p_Desc.defineChoiceParam("matchPatch1TargetPreset");
-        t->appendOption("From reference");
-        for (const auto &m : fbmatch::memoryColours())
-          t->appendOption(m.name);
-        t->setDefault(0);
-        t->setAnimates(false);
-        t->setHint("Where the target colour comes from. Skin tones are the "
-                   "recommended built-in targets: box a face after Auto "
-                   "Balance and choose the closest skin. The Other materials "
-                   "(foliage, grass, sky, water, fire, sand, grey) depend on "
-                   "how well Auto Balance separated that material and may not "
-                   "have the intended effect on every shot; check Show "
-                   "affected colours. Built-in targets need no reference still "
-                   "and are directions chosen by the restorer, not "
-                   "measurements of the original.");
-        labelMatch(t, "Skin / target (patch 1)");
-    }
-    auto *status = p_Desc.defineStringParam("referenceStatus");
-    status->setStringType(eStringTypeLabel);
-    status->setEnabled(false);
-    status->setAnimates(false);
-    status->setEvaluateOnChange(false);
-    status->setDefault("Choose a still, or edit a patch directly.");
-    labelMatch(status, "Reference status");
+    auto shotGradeField = [&](const char *id, const char *label, const char *hint) {
+      auto *p = p_Desc.defineStringParam(id);
+      p->setStringType(eStringTypeSingleLine);
+      p->setAnimates(false);
+      p->setDefault("");
+      p->setHint(hint);
+      labelMatch(p, label);
+    };
 
-    // ========== PAGE 2: EXPERT ==========
-    beginExpert();
-    beginGroup("autoBalanceSettings", "Auto balance settings", "Auto balance settings", "", false);
+    // ========== AUTO BALANCE ==========
+    beginGroup("quickRestoreGroup", "Balance", "Balance", "", true);
+    {
+      auto *p = p_Desc.definePushButtonParam("autoBalanceFrame");
+      p->setLabels("Auto Balance", "Auto Balance", "Auto Balance");
+      p->setHint(dustBuster
+          ? "Calculate Auto Balance on the current frame and copy it to the clipboard (press Ctrl+V then Enter in Shot Balance below to apply and save on this filter range)."
+          : "Balance the current shot using available frames. The result holds until the next analysis.");
+      addToPage(p);
+    }
+    {
+      OFX::StringParamDescriptor *param =
+          p_Desc.defineStringParam("analysisStatus");
+      param->setLabels("Analysis Status", "Analysis Status", "Analysis Status");
+      param->setScriptName("analysisStatus");
+      param->setStringType(dustBuster ? OFX::eStringTypeSingleLine : OFX::eStringTypeLabel);
+      param->setDefault("Not analyzed");
+      param->setAnimates(false);
+      if (dustBuster) param->setIsSecret(true);
+      param->setEnabled(false);
+      param->setEvaluateOnChange(false);
+      addToPage(param);
+    }
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("autoUnfadeStrength");
+      param->setLabels("Balance Strength", "Balance Strength", "Balance Strength");
+      param->setScriptName("autoUnfadeStrength");
+      param->setDefault(1.0);
+      param->setRange(0.0, 1.0);
+      param->setDisplayRange(0.0, 1.0);
+      param->setIncrement(0.001);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      param->setHint("Master blend of the automated optical-density restoration");
+      addToPage(param);
+    }
+    {
+      auto *p = p_Desc.defineBooleanParam("compareBalance");
+      p->setDefault(false);
+      p->setAnimates(false);
+      p->setHint("Show the original on the left and the result on the right. Turn off before delivery.");
+      labelMatch(p, "Before / After");
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("neutralPosition");
+      if (dustBuster) {
+        p->setDisplayRange(0, 0, 1, 1);
+        p->setIncrement(.01);
+        p->setDefault(.5, .5);
+        p->setHint("Enter horizontal and vertical positions from 0 to 1. The centre is 0.5, 0.5. Then press Pick Neutral.");
+      } else {
+        auto &props = p->getPropertySet();
+        props.propSetString(kOfxParamPropDoubleType, kOfxParamDoubleTypeXYAbsolute, 0, false);
+        props.propSetString(kOfxParamPropDefaultCoordinateSystem, kOfxParamCoordinatesNormalised, 0, false);
+        const bool normalizedDefault =
+            props.propGetString(kOfxParamPropDefaultCoordinateSystem, 0, false) == kOfxParamCoordinatesNormalised;
+        p->setUseHostNativeOverlayHandle(true);
+        const double center = normalizedDefault ? .5 : -1.;
+        p->setDefault(center, center);
+        p->setHint("Place the point on a known neutral in the source, or enter its X and Y position. Then press Pick Neutral.");
+      }
+      p->setAnimates(false);
+      p->setEvaluateOnChange(false);
+      labelMatch(p, dustBuster ? "Neutral Position (0-1)" : "Neutral Position");
+    }
+    labelMatch(p_Desc.definePushButtonParam("sampleNeutralPosition"), "Pick Neutral");
+    {
+      OFX::PushButtonParamDescriptor *param =
+          p_Desc.definePushButtonParam("resetAutoUnfade");
+      param->setLabels("Reset Balance", "Reset Balance", "Reset Balance");
+      param->setScriptName("resetAutoUnfade");
+      param->setHint("Clear the solved Auto Balance back to identity");
+      addToPage(param);
+    }
+
+    beginGroup("targetMatchGroup", "Match One Colour", "Match One Colour", "", true);
+    {
+      auto *t = p_Desc.defineChoiceParam("matchPatch1TargetPreset");
+      t->appendOption("Choose a target / saved custom");
+      for (const auto &m : fbmatch::memoryColours())
+        t->appendOption(m.name);
+      t->setDefault(0);
+      t->setAnimates(false);
+      t->setHint("Pick a Skin tone or built-in material to automatically detect matching "
+                 "colours in the frame and guide them to that target — no point-pick needed. "
+                 "Use Find Colour Again to measure the selected material on another frame.");
+      labelMatch(t, "Target Preset");
+    }
+    {
+      auto *det = p_Desc.definePushButtonParam("autoDetectMatchPatch");
+      det->setHint("Re-scan the current balanced frame to auto-detect the material chosen "
+                   "in Target Preset (skin, foliage, sky, etc.) and measure its full frame spread.");
+      labelMatch(det, "Find Colour Again");
+    }
+    choiceMatch("matchPatch1Mode", "Action",
+                {"Off", "Match colour", "Protect colour"})
+        ->setHint("Selecting a target activates matching when the colour is found. "
+                  "Choose 'Off' to bypass or 'Protect colour' to lock this colour.");
+    sliderMatch("matchPatch1Strength", "Match Strength", 0, 1, 1);
+    {
+      auto *cov = p_Desc.defineBooleanParam("matchCoverage");
+      cov->setDefault(false);
+      cov->setHint("Preview which pixels are affected by Target Matching (white = full match, black = untouched).");
+      labelMatch(cov, "Show Affected Colours");
+    }
+
+    beginGroup("referenceStillGroup", "Match a Reference Still", "Match a Reference Still", "", true);
+    {
+      auto *file = p_Desc.defineStringParam("referenceFile");
+      file->setStringType(eStringTypeFilePath);
+      file->setFilePathExists(true);
+      file->setAnimates(false);
+      file->setEvaluateOnChange(false);
+      file->setHint("Path to a PNG or JPEG reference still, or press Choose Still... below to browse.");
+      labelMatch(file, "Reference Still");
+      auto *browseStill = p_Desc.definePushButtonParam("chooseReferenceStill");
+      browseStill->setHint("Open a file picker to choose a PNG or JPEG reference still.");
+      labelMatch(browseStill, "Choose Still...");
+    }
+    {
+      auto *encoding =
+          choiceMatch("referenceEncoding", "Still encoding",
+                      {"Same as source", "sRGB still to linear Rec.709"});
+      encoding->setEvaluateOnChange(false);
+    }
+    {
+      auto *btn = p_Desc.definePushButtonParam("captureFrameMatch");
+      btn->setHint(dustBuster
+          ? "Calculate the reference match on the current frame and copy it to the clipboard (press Ctrl+V then Enter in Shot Match below to apply and save on this filter range)."
+          : "Use a colour copy of the same frame for the closest match. A different picture guides "
+            "the overall palette. With little surviving colour the match can tint neutrals.");
+      labelMatch(btn, "Match Whole Frame");
+    }
+    labelMatch(p_Desc.defineBooleanParam("frameMatchEnabled"), "Use Reference Match");
+    sliderMatch("frameMatchStrength", "Whole-Frame Strength", 0, 1, .75)
+        ->setHint("Blend strength of the full-reference / colour-chart transformation.");
+    {
+      auto *status = p_Desc.defineStringParam("referenceStatus");
+      status->setStringType(dustBuster ? eStringTypeSingleLine : eStringTypeLabel);
+      if (dustBuster) status->setIsSecret(true);
+      status->setEnabled(false);
+      status->setAnimates(false);
+      status->setEvaluateOnChange(false);
+      status->setDefault("Choose a colour target or a reference still.");
+      labelMatch(status, "Reference Status");
+    }
+
+    // The DustBuster copy action always samples the parked frame.
+    if (dustBuster) beginHidden();
+    beginGroup("reelSettingsGroup", "Reel Settings", "Reel Settings", "", true);
+    {
+      auto *p = p_Desc.defineChoiceParam("analysisScope");
+      p->setLabels("Balance Mode", "Balance Mode", "Balance Mode");
+      p->setScriptName("analysisScope");
+      p->appendOption("Auto (Shot + Reel)");
+      p->appendOption("Current Frame");
+      p->appendOption("Current Shot");
+      p->appendOption("Whole Reel");
+      p->setDefault(0);
+      p->setAnimates(false);
+      p->setEvaluateOnChange(false);
+      p->setHint("Auto (Shot + Reel) solves the current shot and cross-checks it against "
+                 "the Reel (recommended). Current Frame solves only the frame at the playhead "
+                 "without altering the Reel memory. Current Shot solves the shot alone. "
+                 "Whole Reel applies the pooled Reel solution.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineStringParam("reelName");
+      p->setLabels("Reel", "Reel", "Reel");
+      p->setScriptName("reelName");
+      p->setStringType(OFX::eStringTypeSingleLine);
+      p->setDefault("");
+      p->setAnimates(false);
+      p->setEvaluateOnChange(false);
+      p->setHint("Leave empty for an independent balance. Shots with the same Reel name share a memory on this computer so Auto "
+                 "and Whole Reel stay consistent across cuts. Use one name per print reel.");
+      addToPage(p);
+    }
+    {
+      auto *param = p_Desc.definePushButtonParam("clearReelMemory");
+      param->setLabels("Clear reel memory", "Clear reel memory", "Clear reel memory");
+      param->setScriptName("clearReelMemory");
+      param->setHint("Forget every shot saved under the current Reel name on this computer. Grades already applied are not changed.");
+      addToPage(param);
+    }
+
+    if (dustBuster) endHidden();
+    if (dustBuster) {
+      beginGroup("copyGradeGroup", "Copy / Paste Grade", "Copy / Paste Grade",
+                 "Copy the calculated balance or reference match and paste it here (Ctrl+V, Enter) to save it on this filter range or copy it to another shot.",
+                 true);
+      {
+        auto *btn = p_Desc.definePushButtonParam("copyShotBalance");
+        btn->setHint("Copy the calculated or saved Auto Balance to the clipboard (Ctrl+V into Shot Balance to save or transfer).");
+        labelMatch(btn, "Copy Balance");
+      }
+      shotGradeField("dustShotBalance", "Shot Balance (Ctrl+V to save)",
+          "Paste a copied balance here (Ctrl+V) and press Enter to save it on this filter range. Clear it to remove.");
+      {
+        auto *btn = p_Desc.definePushButtonParam("copyShotMatch");
+        btn->setHint("Copy the calculated or saved Reference Match to the clipboard (Ctrl+V into Shot Match to save or transfer).");
+        labelMatch(btn, "Copy Reference Match");
+      }
+      shotGradeField("dustShotMatch", "Shot Match (Ctrl+V to save)",
+          "Paste a copied reference match here (Ctrl+V) and press Enter to save it on this filter range. Clear it to remove.");
+    }
+    beginGroup("exportGroup", "Export LUT", "Export LUT", "", true);
+    {
+      auto *cubePath = p_Desc.defineStringParam("referenceCubePath");
+      cubePath->setStringType(eStringTypeFilePath);
+      cubePath->setFilePathExists(false);
+      cubePath->setAnimates(false);
+      cubePath->setEvaluateOnChange(false);
+      cubePath->setHint("Destination .cube path, or leave empty to choose a file when pressing Export LUT.");
+      labelMatch(cubePath, "New .cube file");
+      auto *browseCube = p_Desc.definePushButtonParam("chooseCubePath");
+      browseCube->setHint("Open a Save dialog to choose where the 3D .cube LUT will be written.");
+      labelMatch(browseCube, "Choose .cube...");
+      auto *exportButton = p_Desc.definePushButtonParam("exportMatchCube");
+      exportButton->setHint(
+          "Export Auto Balance plus the reference match in normalized RGB (opens a Save dialog if New .cube file is empty).");
+      labelMatch(exportButton, "Export LUT");
+    }
+
+    // Saved parameters from earlier editions retain their IDs and values.
+    beginHidden();
+    {
+      OFX::ChoiceParamDescriptor *param =
+          p_Desc.defineChoiceParam("channelIsolation");
+      param->setLabels("Channel Preview", "Channel Preview", "Channel Preview");
+      param->setScriptName("channelIsolation");
+      param->appendOption("Normal");
+      param->appendOption("Red Only");
+      param->appendOption("Green Only");
+      param->appendOption("Blue Only");
+      param->appendOption("Split Wipe (Before / After)");
+      param->appendOption("Recoverability Map (Dye Health)");
+      param->appendOption("Chroma Diff (5x)");
+      param->appendOption("Surviving Evidence Matte");
+      param->setDefault(0);
+      param->setHint("Inspect Before/After Split Wipe, individual RGB channels, Recoverability Map, 5x Chroma Diff, or Surviving Evidence Matte");
+      addToPage(param);
+    }
+    {
+      OFX::DoubleParamDescriptor *param =
+          p_Desc.defineDoubleParam("splitWipePos");
+      param->setLabels("Split Wipe Position", "Split Wipe Position", "Split Wipe Position");
+      param->setScriptName("splitWipePos");
+      param->setDefault(0.5);
+      param->setRange(0.0, 1.0);
+      param->setDisplayRange(0.0, 1.0);
+      param->setIncrement(0.005);
+      param->setDoubleType(OFX::eDoubleTypeScale);
+      param->setHint("Horizontal divider position for Split Wipe preview (left = Original, right = Restored)");
+      addToPage(param);
+    }
+    {
+      OFX::RGBParamDescriptor *param =
+          p_Desc.defineRGBParam("neutralHint");
+      param->setLabels("Neutral pick 1", "Neutral pick 1", "Neutral pick 1");
+      param->setScriptName("neutralHint");
+      param->setDefault(0.0, 0.0, 0.0);
+      param->setRange(0.0, 0.0, 0.0, 16.0, 16.0, 16.0);
+      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+      param->setHint("Optional: eyedrop the source colour of something that should be grey, white or black. Balance re-runs and bends the curve near that brightness so it lands exactly on neutral. Leave at (0,0,0) for fully automatic.");
+      addToPage(param);
+    }
+    {
+      OFX::RGBParamDescriptor *param =
+          p_Desc.defineRGBParam("neutralPick2");
+      param->setLabels("Neutral pick 2", "Neutral pick 2", "Neutral pick 2");
+      param->setScriptName("neutralPick2");
+      param->setDefault(0.0, 0.0, 0.0);
+      param->setRange(0.0, 0.0, 0.0, 16.0, 16.0, 16.0);
+      param->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+      param->setHint("Optional second pick, ideally at a different brightness from pick 1 (one light, one dark). Leave at (0,0,0) for fully automatic.");
+      addToPage(param);
+    }
+    {
+      auto *srcSwatch = p_Desc.defineRGBParam("matchPatch1Source");
+      srcSwatch->setDefault(.5, .5, .5);
+      srcSwatch->setDisplayRange(0, 0, 0, 1, 1, 1);
+      srcSwatch->setRange(-65504, -65504, -65504, 65504, 65504, 65504);
+      srcSwatch->setAnimates(false);
+      srcSwatch->setHint("Auto-filled by Target Preset / Auto-Detect Colour, or use the viewer "
+                         "eyedropper to pick manually. Eyedroppering automatically measures the "
+                         "frame-wide tone and chroma spread around your pick.");
+      labelMatch(srcSwatch, "Sample Colour");
+    }
+    {
+      auto *dstSwatch = p_Desc.defineRGBParam("matchPatch1Target");
+      dstSwatch->setDefault(.5, .5, .5);
+      dstSwatch->setDisplayRange(0, 0, 0, 1, 1, 1);
+      dstSwatch->setRange(-65504, -65504, -65504, 65504, 65504, 65504);
+      dstSwatch->setAnimates(false);
+      dstSwatch->setHint("Auto-filled when choosing a Target Preset, or eyedropper a target "
+                         "colour from the right side of Show Reference Split.");
+      labelMatch(dstSwatch, "Target Colour");
+    }
+    sliderMatch("matchPatch1Range", "Colour Range", .02, .5, .15)
+        ->setHint("Controls how far the match extends to similar colours. "
+                  "Toggle 'Show Affected Colours' below to inspect the exact mask.");
+    {
+      auto *splitRef = p_Desc.defineBooleanParam("referenceSplitPreview");
+      splitRef->setDefault(false);
+      splitRef->setAnimates(false);
+      splitRef->setHint("Show the balanced current frame on the left and the loaded Reference Still "
+                        "on the right inside the normal viewer so you can eyedropper Sample Colour "
+                        "(left) and Target Colour (right) without any overlay. Turn off when done.");
+      labelMatch(splitRef, "Show Reference Split");
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneWhite");
+      p->setLabels("White", "White", "White");
+      p->setScriptName("toneWhite");
+      p->setDimensionLabels("Warm", "Magenta");
+      p->setDefault(0.0, 0.0);
+      p->setRange(-400.0, -400.0, 400.0, 400.0);
+      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
+      p->setIncrement(0.1);
+      p->setHint("Balance at the white: warm (+) / cool (-) and magenta (+) / green (-), in density x 100.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneHighlights");
+      p->setLabels("Highlights", "Highlights", "Highlights");
+      p->setScriptName("toneHighlights");
+      p->setDimensionLabels("Warm", "Magenta");
+      p->setDefault(0.0, 0.0);
+      p->setRange(-400.0, -400.0, 400.0, 400.0);
+      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
+      p->setIncrement(0.1);
+      p->setHint("Balance at the highlights: warm (+) / cool (-) and magenta (+) / green (-), in density x 100.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneMids");
+      p->setLabels("Mids", "Mids", "Mids");
+      p->setScriptName("toneMids");
+      p->setDimensionLabels("Warm", "Magenta");
+      p->setDefault(0.0, 0.0);
+      p->setRange(-400.0, -400.0, 400.0, 400.0);
+      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
+      p->setIncrement(0.1);
+      p->setHint("Balance at the mid tones: warm (+) / cool (-) and magenta (+) / green (-), in density x 100.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneShadows");
+      p->setLabels("Shadows", "Shadows", "Shadows");
+      p->setScriptName("toneShadows");
+      p->setDimensionLabels("Warm", "Magenta");
+      p->setDefault(0.0, 0.0);
+      p->setRange(-400.0, -400.0, 400.0, 400.0);
+      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
+      p->setIncrement(0.1);
+      p->setHint("Balance at the shadows: warm (+) / cool (-) and magenta (+) / green (-), in density x 100.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneBlack");
+      p->setLabels("Black", "Black", "Black");
+      p->setScriptName("toneBlack");
+      p->setDimensionLabels("Warm", "Magenta");
+      p->setDefault(0.0, 0.0);
+      p->setRange(-400.0, -400.0, 400.0, 400.0);
+      p->setDisplayRange(-50.0, -50.0, 50.0, 50.0);
+      p->setIncrement(0.1);
+      p->setHint("Balance at the black: warm (+) / cool (-) and magenta (+) / green (-), in density x 100.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineDoubleParam("toneChromaLimit");
+      p->setLabels("Colour stretch limit", "Colour stretch limit", "Colour stretch limit");
+      p->setScriptName("toneChromaLimit");
+      p->setDefault(3.0);
+      p->setRange(0.0, 12.0);
+      p->setDisplayRange(0.0, 12.0);
+      p->setIncrement(0.1);
+      p->setHint("Greys always follow the full curve; a colour's distance from grey is stretched at most this many times. 0 = off.");
+      addToPage(p);
+    }
+    {
+      auto *param = p_Desc.definePushButtonParam("clearManualSettings");
+      param->setLabels("Clear manual settings", "Clear manual settings", "Clear manual settings");
+      param->setScriptName("clearManualSettings");
+      param->setHint("Older projects may carry manual corrections (lift/gamma/gain, channel "
+                     "mixing, presets, single-channel recovery). Those controls now live in the "
+                     "Faded Balancer DCTL; this resets them here. Auto Balance and matching are kept.");
+      addToPage(param);
+    }
+    {
+      auto *p = p_Desc.defineDouble2DParam("toneEndpoints");
+      p->setLabels("White / black point", "White / black point", "White / black point");
+      p->setScriptName("toneEndpoints");
+      p->setDimensionLabels("White", "Black");
+      p->setDefault(1.0, 0.01);
+      p->setRange(1e-4, 1e-4, 65504.0, 65504.0);
+      p->setDisplayRange(0.0, 0.0, 1.0, 1.0);
+      p->setIncrement(0.001);
+      p->setHint("Measured source green level of the shot's white and black. The five tones sit evenly between them in density.");
+      addToPage(p);
+      p->setDigits(4);
+    }
     {
       OFX::ChoiceParamDescriptor *param =
           p_Desc.defineChoiceParam("workflowMode");
@@ -5807,7 +6543,7 @@ public:
       param->appendOption("Pre-Balance for ML");
       param->appendOption("Manual (Bypass Auto)");
       param->setDefault(0);
-      param->setHint("Auto Unfade restores faded dye density directly; Pre-Balance for ML locks exact source luminance, caps dead-channel noise, and protects surviving R-G dye evidence; Manual bypasses the optical-density stage");
+      param->setHint("Auto Unfade restores faded dye density directly; Pre-Balance for ML locks exact source luminance and caps dead-channel noise; Manual bypasses the optical-density stage");
       addToPage(param);
     }
     {
@@ -5822,30 +6558,6 @@ public:
       param->appendOption("Single-Channel Recovery (v1.7)");
       param->setDefault(0);
       param->setHint("Selects the physical dye-fading prior and anchor preference for automatic analysis");
-      addToPage(param);
-    }
-    {
-      OFX::PushButtonParamDescriptor *param =
-          p_Desc.definePushButtonParam("analyzeShot");
-      param->setLabels("Analyze Shot (Multi-Frame)", "Analyze Shot (Multi-Frame)", "Analyze Shot (Multi-Frame)");
-      param->setScriptName("analyzeShot");
-      param->setHint("Sample multiple frames across the current shot (stopping at cuts) to separate global film fade from single-frame scene color");
-      addToPage(param);
-    }
-    {
-      OFX::PushButtonParamDescriptor *param =
-          p_Desc.definePushButtonParam("analyzeReel");
-      param->setLabels("Analyze Reel (Whole Clip)", "Analyze Reel (Whole Clip)", "Analyze Reel (Whole Clip)");
-      param->setScriptName("analyzeReel");
-      param->setHint("Recommended for faded prints: solve one dye-fade correction from 96 frames spread across the whole clip, so close-ups, title cards and low-key shots inherit the print's real fade instead of guessing from their own colours");
-      addToPage(param);
-    }
-    {
-      auto *param = p_Desc.definePushButtonParam("clearReelMemory");
-      param->setLabels("Clear reel memory", "Clear reel memory", "Clear reel memory");
-      param->setScriptName("clearReelMemory");
-      param->setHint("Forget every shot saved under the current Reel name, on "
-                     "this computer. Grades already applied are not changed.");
       addToPage(param);
     }
     {
@@ -5897,6 +6609,34 @@ public:
       addToPage(param);
     }
     {
+      auto *p = p_Desc.defineBooleanParam("neutralEndpoints");
+      p->setLabels("Neutral black & white", "Neutral black & white", "Neutral black & white");
+      p->setScriptName("neutralEndpoints");
+      p->setDefault(false);
+      p->setHint("Map the measured black and white of the Auto Balance result to neutral grey at their own luminance.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineRGBParam("neutralBlack");
+      p->setLabels("Measured black", "Measured black", "Measured black");
+      p->setScriptName("neutralBlack");
+      p->setDefault(0.0, 0.0, 0.0);
+      p->setRange(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
+      p->setDisplayRange(0.0, 0.0, 0.0, 0.5, 0.5, 0.5);
+      p->setHint("Auto Balance colour of the frame's black.");
+      addToPage(p);
+    }
+    {
+      auto *p = p_Desc.defineRGBParam("neutralWhite");
+      p->setLabels("Measured white", "Measured white", "Measured white");
+      p->setScriptName("neutralWhite");
+      p->setDefault(1.0, 1.0, 1.0);
+      p->setRange(0.0, 0.0, 0.0, 65504.0, 65504.0, 65504.0);
+      p->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+      p->setHint("Auto Balance colour of the frame's white (1.0 = no trusted white).");
+      addToPage(p);
+    }
+    {
       OFX::StringParamDescriptor *param =
           p_Desc.defineStringParam("dyeHealthStatus");
       param->setLabels("Dye Health & Guards", "Dye Health & Guards", "Dye Health & Guards");
@@ -5908,112 +6648,39 @@ public:
       param->setEvaluateOnChange(false);
       addToPage(param);
     }
+    // Diagnostic log preview. The legacy parameter ID is retained for grades.
     {
-      auto *p = p_Desc.defineBooleanParam("toneBalanceOn");
-      p->setLabels("Tone balance curve", "Tone balance curve", "Tone balance curve");
-      p->setScriptName("toneBalanceOn");
-      p->setDefault(false);
-      p->setHint("On: the Auto balance page values drive the picture (set by "
-                 "Balance, or by editing them). Off: the solved optical density "
-                 "values below are used, as in projects saved before 1.9.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineBooleanParam("neutralEndpoints");
-      p->setLabels("Neutral black & white", "Neutral black & white",
-                   "Neutral black & white");
-      p->setScriptName("neutralEndpoints");
-      p->setDefault(false);
-      p->setHint("Balance first: map the measured black and white of the Auto "
-                 "Balance result to neutral grey, so shadows and highlights carry "
-                 "no cast. Balance measures both but leaves this off; a coloured \"white\" (lit wall, close-up) is not trusted and "
-                 "stays at 1.0. Targeted colour matching runs on this result.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineRGBParam("neutralBlack");
-      p->setLabels("Measured black", "Measured black", "Measured black");
-      p->setScriptName("neutralBlack");
-      p->setDefault(0.0, 0.0, 0.0);
-      p->setRange(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
-      p->setDisplayRange(0.0, 0.0, 0.0, 0.5, 0.5, 0.5);
-      p->setHint("Auto Balance colour of the frame's black. It becomes neutral "
-                 "grey at its own luminance.");
-      addToPage(p);
-    }
-    {
-      auto *p = p_Desc.defineRGBParam("neutralWhite");
-      p->setLabels("Measured white", "Measured white", "Measured white");
-      p->setScriptName("neutralWhite");
-      p->setDefault(1.0, 1.0, 1.0);
-      p->setRange(0.0, 0.0, 0.0, 65504.0, 65504.0, 65504.0);
-      p->setDisplayRange(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-      p->setHint("Auto Balance colour of the frame's white. It becomes neutral "
-                 "grey at its own luminance. 1.0 means no trusted white: only "
-                 "the black is balanced.");
-      addToPage(p);
+      OFX::BooleanParamDescriptor *param =
+          p_Desc.defineBooleanParam("outputToCineon");
+      param->setLabels("Diagnostic Log Preview", "Diagnostic Log Preview", "Diagnostic Log Preview");
+      param->setScriptName("outputToCineon");
+      param->setHint("Monotonic display compression for inspection; not a delivery transform");
+      param->setDefault(false);
+      addProParam(param);
     }
 
-    beginGroup("referenceMatchGroup", "Reference matching",
-               "Reference matching",
-               "Match the overall palette or sample individual colours from "
-               "one or more references.",
+    // ========== MORE MATCH PATCHES & LUT EXPORT (Collapsed by default) ==========
+    beginGroup("referenceMatchGroup", "More Match Patches & LUT Export",
+               "More Match Patches & LUT Export",
+               "Patches 2-4, whole-frame reference tuning, keep-colour anchors, .cube LUT export, and overlay sampler.",
                false);
     referenceGroup = activeGroup;
-    auto *encoding =
-        choiceMatch("referenceEncoding", "Still encoding",
-                    {"Same as source", "sRGB still to linear Rec.709"});
-    encoding->setEvaluateOnChange(false);
-    sliderMatch("referenceMix", "Reference mix", 0, 1, 1);
-    labelMatch(p_Desc.defineBooleanParam("matchCoverage"),
-               "Show affected colours");
-
-    subMatch("matchSamplingGroup", "Sample a patch pair");
-    choiceMatch("matchSlot", "Save to",
-                {"Patch 1", "Patch 2", "Patch 3", "Patch 4"})
-        ->setEvaluateOnChange(false);
-    for (auto point :
-         {std::make_pair("matchSourcePoint", "Source position"),
-          std::make_pair("matchReferencePoint", "Reference position")}) {
-      auto *p = pairMatch(point.first, point.second, 0, 1, .5);
-      p->setEvaluateOnChange(false);
-      p->setHint("Normalized picture coordinates, from bottom left. Samples "
-                 "the median colour of a 7 by 7 area, or the centre of the "
-                 "sampled area below.");
-    }
-    for (auto area :
-         {std::make_pair("matchSourceArea", "Source area size"),
-          std::make_pair("matchReferenceArea", "Reference area size")}) {
-      auto *p = pairMatch(area.first, area.second, 0, 1, 0);
-      p->setEvaluateOnChange(false);
-      p->setHint("Width and height of a sampled box, as a fraction of the "
-                 "picture; 0 samples a point. Drag in the picker to draw a "
-                 "box. A source box measures the spread of the selected "
-                 "material and sets the patch's colour and tone range from it, "
-                 "so a skin selection covers highlights to shadows.");
-    }
-    for (int i = 1; i <= 4; ++i) {
+    sliderMatch("referenceMix", "Overall Match Mix", 0, 1, 1);
+    sliderMatch("matchPatch1ToneRange", "Patch 1 Tone Range", .1, 3, .7);
+    for (int i = 2; i <= 4; ++i) {
       const std::string id = "matchPatch" + std::to_string(i);
       subMatch(id + "Group", "Patch " + std::to_string(i));
       choiceMatch(id + "Mode", "Action",
                   {"Off", "Match colour", "Protect colour"});
-      if (i != 1) {
+      {
         auto *t = p_Desc.defineChoiceParam(id + "TargetPreset");
-        t->appendOption("From reference");
+        t->appendOption("Custom / From Reference");
         for (const auto &m : fbmatch::memoryColours())
           t->appendOption(m.name);
         t->setDefault(0);
         t->setAnimates(false);
-        t->setHint("Where the target colour comes from. Skin tones are the "
-                   "recommended built-in targets: box a face after Auto "
-                   "Balance and choose the closest skin. The Other materials "
-                   "(foliage, grass, sky, water, fire, sand, grey) depend on "
-                   "how well Auto Balance separated that material and may not "
-                   "have the intended effect on every shot; check Show "
-                   "affected colours. Built-in targets need no reference still "
-                   "and are directions chosen by the restorer, not "
-                   "measurements of the original.");
-        labelMatch(t, "Target");
+        t->setHint("Choose a built-in skin or material target, or use Custom Target Colour.");
+        labelMatch(t, "Target Preset");
       }
       for (auto key : {"Source", "Target"}) {
         auto *p = p_Desc.defineRGBParam(id + key);
@@ -6021,22 +6688,32 @@ public:
         p->setDisplayRange(0, 0, 0, 1, 1, 1);
         p->setRange(-65504, -65504, -65504, 65504, 65504, 65504);
         p->setAnimates(false);
-        labelMatch(p, std::string(key) + " colour");
+        labelMatch(p, std::string(key) == "Source" ? "Sample Colour" : "Target Colour");
       }
-      sliderMatch(id + "Range", "Colour range", .02, .5, .12)
-          ->setHint("Controls how far the patch extends to similar colours. "
-                    "Use Show affected colours to check the falloff.");
-      sliderMatch(id + "Strength", "Patch strength", 0, 1, 1);
-      sliderMatch(id + "ToneRange", "Tone range", .1, 3, .7);
+      sliderMatch(id + "Range", "Colour Range", .02, .5, .12)
+          ->setHint("Controls how far the patch extends to similar colours.");
+      sliderMatch(id + "Strength", "Match Strength", 0, 1, 1);
+      sliderMatch(id + "ToneRange", "Tone Range", .1, 3, .7);
     }
-    subMatch("matchKeepGroup", "Keep unpicked colours");
+    subMatch("frameMatchSettings", "Whole-Frame Reference Settings");
+    {
+      auto *hc = p_Desc.defineStringParam("frameMatchHueCurve");
+      hc->setStringType(OFX::eStringTypeSingleLine);
+      hc->setDefault("");
+      hc->setAnimates(false);
+      hc->setHint("12-sector hue rotation (degrees) and chroma scale populated by Match Whole Frame. "
+                  "Saved with the project and copy-pasteable across shots; clear to use legacy linear scale/offset.");
+      labelMatch(hc, "Hue Calibration Curve");
+    }
+    pairMatch("frameMatchScale", "Red / blue chroma scale", .67, 1.5, 1);
+    pairMatch("frameMatchOffset", "Red / blue chroma offset", -65504, 65504, 0)
+        ->setDisplayRange(-.25, -.25, .25, .25);
+    subMatch("matchKeepGroup", "Keep Unpicked Colours (Auto-Sampled)");
     {
       auto *p = p_Desc.defineBooleanParam("matchKeepOthers");
       p->setDefault(true);
       p->setAnimates(false);
-      p->setHint("Reduce spill into other colours using their Auto Balance "
-                 "colour. The keep colours are "
-                 "sampled from the frame whenever a patch pair is saved.");
+      p->setHint("Reduce spill into other colours using scene colours automatically sampled from the frame.");
       labelMatch(p, "Keep unpicked colours");
       auto *count = p_Desc.defineIntParam("matchKeepCount");
       count->setRange(0, 8);
@@ -6053,77 +6730,64 @@ public:
         labelMatch(k, "Keep colour " + std::to_string(i));
       }
     }
-    subMatch("frameMatchSettings", "Whole-frame settings");
-    labelMatch(p_Desc.defineBooleanParam("frameMatchEnabled"),
-               "Use frame match");
-    sliderMatch("frameMatchStrength", "Palette strength", 0, 1, .35);
-    pairMatch("frameMatchScale", "Red / blue chroma scale", .67, 1.5, 1);
-    pairMatch("frameMatchOffset", "Red / blue chroma offset", -65504, 65504, 0)
-        ->setDisplayRange(-.25, -.25, .25, .25);
-    subMatch("referenceExportGroup", "Export reference LUT");
-    auto *cubePath = p_Desc.defineStringParam("referenceCubePath");
-    cubePath->setStringType(eStringTypeFilePath);
-    cubePath->setFilePathExists(false);
-    cubePath->setAnimates(false);
-    cubePath->setEvaluateOnChange(false);
-    labelMatch(cubePath, "New .cube file");
-    auto *exportButton = p_Desc.definePushButtonParam("exportMatchCube");
-    exportButton->setHint(
-        "Export Auto Balance plus the reference match in normalized RGB. "
-        "Targeted matching is keyed on the Auto Balance colour, so the two "
-        "travel together; manual grading stages are not included.");
-    labelMatch(exportButton, "Export reference LUT");
-
-    // ========== HERO SECTION 2: INSPECTION & DIAGNOSTICS ==========
-    beginGroup("inspectGroup", "INSPECTION & DIAGNOSTICS", "Inspection",
-               "Before/After Split Wipe, Recoverability Heatmap, Chroma Diff, and Channel Preview",
-               false);
-
+    subMatch("matchSamplingGroup", "Coordinate / Overlay Sampler (Advanced)");
     {
-      OFX::ChoiceParamDescriptor *param =
-          p_Desc.defineChoiceParam("channelIsolation");
-      param->setLabels("Channel Preview", "Channel Preview", "Channel Preview");
-      param->setScriptName("channelIsolation");
-      param->appendOption("Normal");
-      param->appendOption("Red Only");
-      param->appendOption("Green Only");
-      param->appendOption("Blue Only");
-      param->appendOption("Split Wipe (Before / After)");
-      param->appendOption("Recoverability Map (Dye Health)");
-      param->appendOption("Chroma Diff (5x)");
-      param->appendOption("Surviving Evidence Matte");
-      param->setDefault(0);
-      param->setHint("Inspect individual RGB channels, Before/After Split Wipe, per-pixel Recoverability Map, 5x Chroma Diff, or Surviving Evidence Matte");
+      choiceMatch("matchSlot", "Save to",
+                  {"Patch 1", "Patch 2", "Patch 3", "Patch 4"})
+          ->setEvaluateOnChange(false);
+      auto *pick = p_Desc.definePushButtonParam("pickMatchInViewer");
+      pick->setHint("Optional OFX viewer overlay picker (requires OpenFX Overlay mode in host). "
+                    "In DaVinci Resolve, prefer 'Show Reference Split' + native eyedropper above.");
+      labelMatch(pick, "Pick in viewer");
+      labelMatch(p_Desc.definePushButtonParam("captureMatchPatch"),
+                 "Save patch pair");
+      for (auto point :
+           {std::make_pair("matchSourcePoint", "Source position"),
+            std::make_pair("matchReferencePoint", "Reference position")}) {
+        auto *p = pairMatch(point.first, point.second, 0, 1, .5);
+        p->setEvaluateOnChange(false);
+        p->setHint("Normalized picture coordinates, from bottom left.");
+      }
+      for (auto area :
+           {std::make_pair("matchSourceArea", "Source area size"),
+            std::make_pair("matchReferenceArea", "Reference area size")}) {
+        auto *p = pairMatch(area.first, area.second, 0, 1, 0);
+        p->setEvaluateOnChange(false);
+        p->setHint("Width and height of a sampled box as a fraction of the picture; 0 samples a point.");
+      }
+    }
+
+    // Still hidden: legacy density values, single-channel recovery, manual
+    // grading, channel operations and presets (the DCTL edition's controls).
+
+    // ========== SOLVED OPTICAL DENSITY (LEGACY / INSPECTABLE) ==========
+    beginGroup("densitySolutionGroup", "SOLVED OPTICAL DENSITY", "Density adjustments (Legacy)",
+               "Legacy optical-density curve parameters and direct scope triggers",
+               false);
+    {
+      auto *p = p_Desc.defineBooleanParam("toneBalanceOn");
+      p->setLabels("Tone balance curve", "Tone balance curve", "Tone balance curve");
+      p->setScriptName("toneBalanceOn");
+      p->setDefault(false);
+      p->setHint("On: the 5-band tone balance values drive the picture. Off: the legacy optical density values below are used.");
+      addToPage(p);
+    }
+    {
+      OFX::PushButtonParamDescriptor *param =
+          p_Desc.definePushButtonParam("analyzeShot");
+      param->setLabels("Analyze Shot (Multi-Frame)", "Analyze Shot (Multi-Frame)", "Analyze Shot (Multi-Frame)");
+      param->setScriptName("analyzeShot");
+      param->setHint("Direct trigger for multi-frame shot analysis (equivalent to Balance Mode = Current Shot)");
       addToPage(param);
     }
     {
-      OFX::DoubleParamDescriptor *param =
-          p_Desc.defineDoubleParam("splitWipePos");
-      param->setLabels("Split Wipe Position", "Split Wipe Position", "Split Wipe Position");
-      param->setScriptName("splitWipePos");
-      param->setDefault(0.5);
-      param->setRange(0.0, 1.0);
-      param->setDisplayRange(0.0, 1.0);
-      param->setIncrement(0.005);
-      param->setDoubleType(OFX::eDoubleTypeScale);
-      param->setHint("Horizontal divider position for Split Wipe preview (left = Original, right = Restored)");
+      OFX::PushButtonParamDescriptor *param =
+          p_Desc.definePushButtonParam("analyzeReel");
+      param->setLabels("Analyze Reel (Whole Clip)", "Analyze Reel (Whole Clip)", "Analyze Reel (Whole Clip)");
+      param->setScriptName("analyzeReel");
+      param->setHint("Direct trigger for whole-reel analysis (equivalent to Balance Mode = Whole Reel)");
       addToPage(param);
     }
-    // Diagnostic log preview. The legacy parameter ID is retained for grades.
-    {
-      OFX::BooleanParamDescriptor *param =
-          p_Desc.defineBooleanParam("outputToCineon");
-      param->setLabels("Diagnostic Log Preview", "Diagnostic Log Preview", "Diagnostic Log Preview");
-      param->setScriptName("outputToCineon");
-      param->setHint("Monotonic display compression for inspection; not a delivery transform");
-      param->setDefault(false);
-      addProParam(param);
-    }
-
-    // ========== SECTION 3: SOLVED OPTICAL DENSITY (INSPECTABLE) ==========
-    beginGroup("densitySolutionGroup", "SOLVED OPTICAL DENSITY", "Density adjustments",
-               "Transparent, keyframeable optical-density parameters populated by Analyze Frame / Shot",
-               false);
 
     {
       OFX::RGBParamDescriptor *param =
@@ -6155,7 +6819,7 @@ public:
       param->setDefault(1.0, 1.0, 1.0);
       param->setRange(0.4, 0.4, 0.4, 2.5, 2.5, 2.5);
       param->setDisplayRange(0.5, 0.5, 0.5, 2.0, 2.0, 2.0);
-      param->setHint("Solved per-channel midtone curvature in optical density (1 = straight); fitted with gain so white, midtones and black of the neutral spine all land on the anchor dye");
+      param->setHint("Solved per-channel midtone curvature in optical density (1 = straight)");
       addToPage(param);
     }
     {
@@ -6884,18 +7548,11 @@ public:
       addToPage(param);
     }
 
-    // About — version, credits, short message. Group + separate lines so hosts can show each clearly.
-    activeGroup = nullptr;
+    // About follows the same group/separator convention as the other sections.
+    endHidden();
     {
-      OFX::GroupParamDescriptor *grp = p_Desc.defineGroupParam("aboutGroup");
-      grp->setLabels("About", "About", "About");
-      grp->setHint("Plugin version and credits.");
-      grp->setOpen(false);
-      addToPage(grp);
-      if (expertParent) grp->setParent(*expertParent);
-
+      beginGroup("aboutGroup", "About", "About", "", false);
       OFX::StringParamDescriptor *v = p_Desc.defineStringParam("aboutVersion");
-      v->setParent(*grp);
       v->setLabels("Version", "Version", "Version");
       v->setScriptName("aboutVersion");
       v->setStringType(OFX::eStringTypeLabel);
@@ -6905,7 +7562,6 @@ public:
       addToPage(v);
 
       OFX::StringParamDescriptor *by = p_Desc.defineStringParam("aboutBy");
-      by->setParent(*grp);
       by->setLabels("By", "By", "By");
       by->setScriptName("aboutBy");
       by->setStringType(OFX::eStringTypeLabel);
@@ -6915,7 +7571,6 @@ public:
       addToPage(by);
 
       OFX::StringParamDescriptor *msg = p_Desc.defineStringParam("aboutMessage");
-      msg->setParent(*grp);
       msg->setLabels("Message", "Message", "Message");
       msg->setScriptName("aboutMessage");
       msg->setStringType(OFX::eStringTypeLabel);

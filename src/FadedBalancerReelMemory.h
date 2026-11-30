@@ -29,15 +29,26 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
-#include <system_error>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "FadedBalancerDensitySolver.h"
 
@@ -303,22 +314,204 @@ inline std::string reelFileName(const std::string &reel) {
   return base + "-" + std::string(hex, 8) + ".fbreel";
 }
 
-inline std::filesystem::path defaultReelDirectory() {
-  namespace fs = std::filesystem;
+// Avoid std::filesystem in the OFX shared library: DaVinci Resolve on Linux
+// exports an older ABI std::filesystem::__cxx11::path from libProResRAW.so
+// that collides with newer libstdc++ binaries at dynamic link time.
+namespace detail {
+
+inline std::string joinPath(const std::string &a, const std::string &b) {
+  if (a.empty()) return b;
+  if (b.empty()) return a;
+#if defined(_WIN32)
+  const char sep = '\\';
+#else
+  const char sep = '/';
+#endif
+  if (a.back() == '/' || a.back() == '\\') return a + b;
+  return a + sep + b;
+}
+
+#if defined(_WIN32)
+inline std::wstring utf8ToWide(const std::string &s) {
+  if (s.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring out(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+  return out;
+}
+
+inline std::string wideToUtf8(const std::wstring &w) {
+  if (w.empty()) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+  if (n <= 0) return {};
+  std::string out(size_t(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), n, nullptr, nullptr);
+  return out;
+}
+
+inline bool pathExists(const std::string &path) {
+  const std::wstring w = utf8ToWide(path);
+  return !w.empty() && GetFileAttributesW(w.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+inline bool isDirectory(const std::string &path) {
+  const std::wstring w = utf8ToWide(path);
+  if (w.empty()) return false;
+  const DWORD attrs = GetFileAttributesW(w.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+inline bool createDirectories(const std::string &dir) {
+  if (dir.empty()) return false;
+  if (isDirectory(dir)) return true;
+  std::string cur;
+  size_t i = 0;
+  if (dir.size() >= 2 && dir[1] == ':') {
+    cur = dir.substr(0, 2);
+    i = 2;
+  }
+  while (i < dir.size()) {
+    while (i < dir.size() && (dir[i] == '/' || dir[i] == '\\')) {
+      cur.push_back('\\');
+      ++i;
+    }
+    const size_t start = i;
+    while (i < dir.size() && dir[i] != '/' && dir[i] != '\\') ++i;
+    if (i > start) {
+      cur.append(dir, start, i - start);
+      if (!isDirectory(cur)) {
+        const std::wstring w = utf8ToWide(cur);
+        if (!CreateDirectoryW(w.c_str(), nullptr)) {
+          const DWORD err = GetLastError();
+          if (err != ERROR_ALREADY_EXISTS || !isDirectory(cur)) return false;
+        }
+      }
+    }
+  }
+  return isDirectory(dir);
+}
+
+inline bool removeFile(const std::string &path) {
+  const std::wstring w = utf8ToWide(path);
+  if (w.empty()) return false;
+  if (DeleteFileW(w.c_str())) return true;
+  const DWORD err = GetLastError();
+  return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+}
+
+inline bool renameFile(const std::string &from, const std::string &to) {
+  const std::wstring wf = utf8ToWide(from);
+  const std::wstring wt = utf8ToWide(to);
+  if (wf.empty() || wt.empty()) return false;
+  return MoveFileExW(wf.c_str(), wt.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+inline bool readAllBytes(const std::string &path, std::string &out) {
+  out.clear();
+  const std::wstring w = utf8ToWide(path);
+  FILE *f = w.empty() ? nullptr : _wfopen(w.c_str(), L"rb");
+  if (!f) return false;
+  char buf[4096];
+  size_t n = 0;
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  const bool ok = (std::ferror(f) == 0);
+  std::fclose(f);
+  return ok;
+}
+
+inline bool writeAllBytes(const std::string &path, const std::string &bytes) {
+  const std::wstring w = utf8ToWide(path);
+  FILE *f = w.empty() ? nullptr : _wfopen(w.c_str(), L"wb");
+  if (!f) return false;
+  const bool wrote = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+  const bool flushed = (std::fflush(f) == 0);
+  const bool closed = (std::fclose(f) == 0);
+  return wrote && flushed && closed;
+}
+#else
+inline bool pathExists(const std::string &path) {
+  struct stat st {};
+  return !path.empty() && ::stat(path.c_str(), &st) == 0;
+}
+
+inline bool isDirectory(const std::string &path) {
+  struct stat st {};
+  return !path.empty() && ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+inline bool createDirectories(const std::string &dir) {
+  if (dir.empty()) return false;
+  if (isDirectory(dir)) return true;
+  std::string cur;
+  size_t i = 0;
+  while (i < dir.size()) {
+    while (i < dir.size() && dir[i] == '/') {
+      cur.push_back('/');
+      ++i;
+    }
+    const size_t start = i;
+    while (i < dir.size() && dir[i] != '/') ++i;
+    if (i > start) {
+      cur.append(dir, start, i - start);
+      if (!isDirectory(cur)) {
+        if (::mkdir(cur.c_str(), 0755) != 0 && (errno != EEXIST || !isDirectory(cur)))
+          return false;
+      }
+    }
+  }
+  return isDirectory(dir);
+}
+
+inline bool removeFile(const std::string &path) {
+  if (path.empty()) return false;
+  return ::unlink(path.c_str()) == 0 || errno == ENOENT;
+}
+
+inline bool renameFile(const std::string &from, const std::string &to) {
+  return ::rename(from.c_str(), to.c_str()) == 0;
+}
+
+inline bool readAllBytes(const std::string &path, std::string &out) {
+  out.clear();
+  FILE *f = std::fopen(path.c_str(), "rb");
+  if (!f) return false;
+  char buf[4096];
+  size_t n = 0;
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  const bool ok = (std::ferror(f) == 0);
+  std::fclose(f);
+  return ok;
+}
+
+inline bool writeAllBytes(const std::string &path, const std::string &bytes) {
+  FILE *f = std::fopen(path.c_str(), "wb");
+  if (!f) return false;
+  const bool wrote = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+  const bool flushed = (std::fflush(f) == 0);
+  const bool closed = (std::fclose(f) == 0);
+  return wrote && flushed && closed;
+}
+#endif
+
+} // namespace detail
+
+inline std::string defaultReelDirectory() {
 #if defined(_WIN32)
   const wchar_t *appdata = _wgetenv(L"APPDATA");
-  if (!appdata || !*appdata) return fs::path();
-  return fs::path(appdata) / L"FadedBalancer" / L"reels";
+  if (!appdata || !*appdata) return {};
+  return detail::joinPath(detail::joinPath(detail::wideToUtf8(appdata), "FadedBalancer"), "reels");
 #elif defined(__APPLE__)
   const char *home = std::getenv("HOME");
-  if (!home || !*home) return fs::path();
-  return fs::path(home) / "Library" / "Application Support" / "FadedBalancer" / "reels";
+  if (!home || !*home) return {};
+  return detail::joinPath(detail::joinPath(detail::joinPath(home, "Library"), "Application Support"),
+                          "FadedBalancer/reels");
 #else
   const char *xdg = std::getenv("XDG_DATA_HOME");
-  if (xdg && *xdg) return fs::path(xdg) / "FadedBalancer" / "reels";
+  if (xdg && *xdg) return detail::joinPath(detail::joinPath(xdg, "FadedBalancer"), "reels");
   const char *home = std::getenv("HOME");
-  if (!home || !*home) return fs::path();
-  return fs::path(home) / ".local" / "share" / "FadedBalancer" / "reels";
+  if (!home || !*home) return {};
+  return detail::joinPath(home, ".local/share/FadedBalancer/reels");
 #endif
 }
 
@@ -335,7 +528,7 @@ public:
     return store;
   }
   // Tests point the store at a scratch directory.
-  void setDirectory(const std::filesystem::path &dir) {
+  void setDirectory(const std::string &dir) {
     std::lock_guard<std::mutex> lock(_mutex);
     _dir = dir;
     _dirSet = true;
@@ -367,43 +560,39 @@ public:
   bool clear(const std::string &reel) {
     std::lock_guard<std::mutex> lock(_mutex);
     _memory.erase(reel);
-    const std::filesystem::path dir = directoryLocked();
+    const std::string dir = directoryLocked();
     if (dir.empty()) return true;
-    std::error_code ec;
-    std::filesystem::remove(dir / reelFileName(reel), ec);
-    return !ec;
+    return detail::removeFile(detail::joinPath(dir, reelFileName(reel)));
   }
 
 private:
-  std::filesystem::path directoryLocked() const {
+  std::string directoryLocked() const {
     return _dirSet ? _dir : defaultReelDirectory();
   }
 
   Snapshot loadLocked(const std::string &reel) {
     Snapshot snap;
     const std::vector<ShotEntry> &mem = _memory[reel];
-    const std::filesystem::path dir = directoryLocked();
+    const std::string dir = directoryLocked();
     if (dir.empty()) {
       snap.entries = mem;
       snap.persisted = false;
       snap.note = "no user folder for the reel file";
       return snap;
     }
-    const std::filesystem::path file = dir / reelFileName(reel);
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) {
+    const std::string file = detail::joinPath(dir, reelFileName(reel));
+    if (!detail::pathExists(file)) {
       snap.entries = mem;
       return snap;
     }
-    std::ifstream in(file, std::ios::binary);
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::vector<ShotEntry> fromFile;
-    if (!in.good() && !in.eof()) {
+    std::string bytes;
+    if (!detail::readAllBytes(file, bytes)) {
       snap.entries = mem;
       snap.persisted = false;
       snap.note = "reel file could not be read";
       return snap;
     }
+    std::vector<ShotEntry> fromFile;
     if (!deserialize(bytes, fromFile)) {
       // A corrupt file is ignored (and replaced on the next save).
       snap.entries = mem;
@@ -416,28 +605,22 @@ private:
 
   bool writeLocked(const std::string &reel, const std::vector<ShotEntry> &entries,
                    std::string &why) {
-    namespace fs = std::filesystem;
-    const fs::path dir = directoryLocked();
+    const std::string dir = directoryLocked();
     if (dir.empty()) { why = "no user folder for the reel file"; return false; }
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) { why = "reel folder could not be created"; return false; }
-    const fs::path file = dir / reelFileName(reel);
-    fs::path tmp = file;
-    tmp += ".tmp";
-    {
-      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      if (!out) { why = "reel file could not be written"; return false; }
-      const std::string bytes = serialize(entries);
-      out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-      out.flush();
-      if (!out) { why = "reel file could not be written"; fs::remove(tmp, ec); return false; }
+    if (!detail::createDirectories(dir)) {
+      why = "reel folder could not be created";
+      return false;
     }
-    fs::rename(tmp, file, ec);
-    if (ec) {
+    const std::string file = detail::joinPath(dir, reelFileName(reel));
+    const std::string tmp = file + ".tmp";
+    if (!detail::writeAllBytes(tmp, serialize(entries))) {
+      why = "reel file could not be written";
+      detail::removeFile(tmp);
+      return false;
+    }
+    if (!detail::renameFile(tmp, file)) {
       why = "reel file could not be replaced";
-      std::error_code ignore;
-      fs::remove(tmp, ignore);
+      detail::removeFile(tmp);
       return false;
     }
     return true;
@@ -445,7 +628,7 @@ private:
 
   std::mutex _mutex;
   std::map<std::string, std::vector<ShotEntry>> _memory;
-  std::filesystem::path _dir;
+  std::string _dir;
   bool _dirSet = false;
 };
 

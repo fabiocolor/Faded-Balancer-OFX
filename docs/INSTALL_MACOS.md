@@ -2,6 +2,8 @@
 
 ## Option 1 (recommended): Installer ZIP
 
+The macOS release bundle is a Universal binary (**Apple Silicon `arm64` + Intel `x86_64`**) prebuilt with **Metal + OpenCL + CPU** support.
+
 1. Download `FadedBalancerPro-<version>-macos.zip` from the latest release.
 2. Double-click the ZIP to extract it.
 3. Run the extracted installer `.pkg`.

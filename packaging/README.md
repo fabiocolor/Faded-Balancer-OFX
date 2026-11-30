@@ -8,9 +8,11 @@ plug-in bundles for normal use are published on the [Releases](https://github.co
 1. **Build the plugin** (from repository root):
    - **macOS:** `./build_unified_macos.sh --clean` (bundle appears in `build_unified/FadedBalancerPro.ofx.bundle`)
    - **Windows:** `.\build_unified.ps1` (bundle appears in `build_unified\FadedBalancerPro.ofx.bundle`)
+   - **Linux:** `cmake -S . -B build_unified -DCMAKE_BUILD_TYPE=Release -DENABLE_LOGGING_BY_DEFAULT=OFF -DCMAKE_CUDA_ARCHITECTURES=all-major && cmake --build build_unified --parallel` (bundle appears in `build_unified/FadedBalancerPro.ofx.bundle`)
 
 2. **macOS:** No extra tools; `pkgbuild` is built in.
 3. **Windows:** [Inno Setup](https://jrsoftware.org/iscc.php) (install the "Inno Setup Compiler").
+4. **Linux:** `tar` (release workflow stages `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, `docs/INSTALL_LINUX.md`, and `FadedBalancerPro.ofx.bundle`).
 
 ## Create installers
 
@@ -34,13 +36,20 @@ From repository root:
 
 Update `MyAppVersion` in the `.iss` when releasing a new version.
 
+### Linux (self-contained `.tar.gz` with `install.sh` and `uninstall.sh`)
+
+1. Build the plugin into `build_unified/FadedBalancerPro.ofx.bundle` (with CUDA static `cudart` + OpenCL + CPU).
+2. Stage `FadedBalancerPro.ofx.bundle`, `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, and `docs/INSTALL_LINUX.md` into `FadedBalancerPro-1.9.0-linux-x86_64.tar.gz` (automated by `.github/workflows/release-linux.yml`).
+
 ## Release
 
 Public release assets should be user-facing only:
 - **Mac:** `FadedBalancerPro-ofx-bundle-macos.zip`
 - **Windows:** `FadedBalancerPro-ofx-bundle-win64.zip`
+- **Linux:** `FadedBalancerPro-ofx-bundle-linux-x86_64.tar.gz`
 - **Mac installer ZIP:** `FadedBalancerPro-<version>-macos.zip` (contains `.pkg`)
 - **Windows installer ZIP:** `FadedBalancerPro-<version>-win64.zip` (contains `.exe`)
-- Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`
+- **Linux installer tarball:** `FadedBalancerPro-<version>-linux-x86_64.tar.gz` (contains `install.sh`, `uninstall.sh`, bundle, and `INSTALL_LINUX.md`)
+- Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`, `INSTALL_LINUX.md`
 
 Keep technical diagnostics/check files in CI artifacts, not in public release downloads.

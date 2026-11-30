@@ -1,10 +1,13 @@
 # Parameter Reference
 
+The simplified 1.9 panel is described in the [quick start](QUICK_START_TUTORIAL.md). This reference also covers saved parameters and controls from earlier panels.
+
+
 [Home](../README.md) | [Quick Start](QUICK_START_TUTORIAL.md) | [Channel Recovery](CHANNEL_RECOVERY.md) | [Preset Guide](PRESET_GUIDE.md) | [FAQ](FAQ.md)
 
 This reference summarizes the Faded Balancer Pro controls. Exact ranges and defaults are shown in your host UI.
 
-Resolve, Nuke, Phoenix, DIAMANT, and Vegas receive the same Pro control set. Hosts identified as restoration/compositing compatibility targets use plain labels and lightweight section separators, but no processing controls are hidden.
+The simplified panel groups its controls by task across every host (**Auto Balance**, **Pick Neutral**, **Match One Colour**, **Match a Reference Still** with **Choose Still...**, and **Export LUT** with **Choose .cube...** / automatic Save dialog). On DustBuster+ 15.0.37, **Auto Balance**, **Pick Neutral**, and **Match Whole Frame** automatically copy the solved grade token to the clipboard so you can paste (`Ctrl+V`, Enter) straight into **Shot Balance (Ctrl+V to save)** (`dustShotBalance`) or **Shot Match (Ctrl+V to save)** (`dustShotMatch`) in the separate **Copy / Paste Grade** section; **Copy Balance** and **Copy Reference Match** re-copy saved grades anytime to transfer between cuts. **Balance Strength**, **Use Reference Match**, and **Whole-Frame Strength** remain ordinary host controls. An empty field preserves the behavior of grades saved with earlier versions. [DustBuster+ workflow](QUICK_START_TUTORIAL.md#dustbuster-15037-on-a-continuous-reel)
 
 ## Layout: Balance page and Expert page
 

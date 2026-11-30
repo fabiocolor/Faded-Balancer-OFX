@@ -34,6 +34,10 @@ jobs:
         run: |
           cmake --build build_unified --config Release --parallel
 
+      - name: Run unit tests
+        run: |
+          ctest --test-dir build_unified -C Release -R "density_solver|reference_match|reel_memory" --output-on-failure
+
       - name: Validate built plugin
         run: |
           test -f "build_unified/FadedBalancerPro.ofx.bundle/Contents/MacOS/FadedBalancerPro.ofx"
