@@ -29,13 +29,17 @@ namespace {
 
 // Avoid std::filesystem in the OFX shared library (Linux Resolve libProResRAW
 // exports an incompatible std::filesystem::__cxx11::path ABI).
-std::string pathExtension(const std::string &path) {
+std::string pathExtensionLower(const std::string &path) {
   const auto sep = path.find_last_of("/\\");
   const size_t baseStart = (sep == std::string::npos) ? 0 : sep + 1;
   const auto dot = path.rfind('.');
   if (dot == std::string::npos || dot <= baseStart)
     return {};
-  return path.substr(dot);
+  std::string ext = path.substr(dot);
+  for (char &ch : ext) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return ext;
 }
 
 #ifdef _WIN32
@@ -53,8 +57,8 @@ std::wstring utf8ToWide(const std::string &s) {
 
 void saveCube(const std::string &name, const ReferenceMatch &match,
               const fbdensity::UnfadeSettings &density) {
-  if (pathExtension(name) != ".cube")
-    throw std::runtime_error("Choose a new file with a .cube extension.");
+  if (pathExtensionLower(name) != ".cube")
+    throw std::runtime_error("Choose a file with a .cube extension.");
   std::ostringstream text;
   text.imbue(std::locale::classic());
   text << "TITLE \"Faded Balancer auto balance and reference match\"\nLUT_3D_SIZE 33\n"
@@ -73,23 +77,37 @@ void saveCube(const std::string &name, const ReferenceMatch &match,
         text << out.r << ' ' << out.g << ' ' << out.b << '\n';
       }
   auto data = text.str();
+  const std::string tmpName = name + ".tmp";
 #ifdef _WIN32
   const std::wstring wpath = utf8ToWide(name);
-  FILE *file = wpath.empty() ? nullptr : _wfopen(wpath.c_str(), L"wbx");
+  const std::wstring wtmp = utf8ToWide(tmpName);
+  FILE *file = wtmp.empty() ? nullptr : _wfopen(wtmp.c_str(), L"wb");
 #else
-  FILE *file = fopen(name.c_str(), "wbx");
+  FILE *file = fopen(tmpName.c_str(), "wb");
 #endif
   if (!file)
-    throw std::runtime_error("Choose a new, writable .cube filename.");
+    throw std::runtime_error("Choose a writable .cube filename.");
   bool written = fwrite(data.data(), 1, data.size(), file) == data.size();
   if (fclose(file) != 0 || !written) {
 #ifdef _WIN32
-    if (!wpath.empty()) _wremove(wpath.c_str());
+    if (!wtmp.empty()) _wremove(wtmp.c_str());
 #else
-    std::remove(name.c_str());
+    std::remove(tmpName.c_str());
 #endif
     throw std::runtime_error("Could not finish writing the LUT.");
   }
+#ifdef _WIN32
+  if (wpath.empty() || !MoveFileExW(wtmp.c_str(), wpath.c_str(),
+                                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    _wremove(wtmp.c_str());
+    throw std::runtime_error("Could not replace the target .cube file.");
+  }
+#else
+  if (std::rename(tmpName.c_str(), name.c_str()) != 0) {
+    std::remove(tmpName.c_str());
+    throw std::runtime_error("Could not replace the target .cube file.");
+  }
+#endif
 }
 
 Still::Still(const std::string &path) {

@@ -33,12 +33,31 @@
 #include <pwd.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #endif
 
 #ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 #include <direct.h>
+
+static std::wstring utf8ToWideWin(const std::string &s) {
+  if (s.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring out(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+  return out;
+}
+
+static std::string wideToUtf8Win(const std::wstring &w) {
+  if (w.empty()) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+  if (n <= 0) return {};
+  std::string out(size_t(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), n, nullptr, nullptr);
+  return out;
+}
 
 // Some OFX hosts ship an older app-local MSVC runtime. std::mutex crosses into
 // that runtime and can crash even before the first render. SRWLOCK is provided
@@ -185,13 +204,14 @@ public:
         return dir;
       }
 #elif defined(_WIN32)
-      char path[MAX_PATH];
-      if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, path))) {
-        std::string dir = std::string(path) + "\\FadedBalancerPro\\Templates";
-        // Try to create directories, but don't fail if it doesn't work
-        _mkdir((std::string(path) + "\\FadedBalancerPro").c_str());
-        _mkdir(dir.c_str());
-        return dir;
+      wchar_t wpath[MAX_PATH];
+      if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYDOCUMENTS, NULL, SHGFP_TYPE_CURRENT, wpath))) {
+        std::wstring base(wpath);
+        std::wstring parentDir = base + L"\\FadedBalancerPro";
+        std::wstring dir = parentDir + L"\\Templates";
+        CreateDirectoryW(parentDir.c_str(), nullptr);
+        CreateDirectoryW(dir.c_str(), nullptr);
+        return wideToUtf8Win(dir);
       }
 #else
       const char* home = getenv("HOME");
@@ -249,15 +269,7 @@ public:
 #endif
       OFX::Log::print("[TemplateManager] saveTemplate: Full filepath: %s", filepath.c_str());
 
-      std::ofstream file(filepath);
-      if (!file.is_open()) {
-        errorMsg = "Failed to create template file";
-        OFX::Log::error(true, "[TemplateManager] saveTemplate: Failed to open file for writing: %s", filepath.c_str());
-        return false;
-      }
-      OFX::Log::print("[TemplateManager] saveTemplate: File opened successfully, writing %zu double params, %zu int params, %zu bool params",
-                      templateData.doubleParams.size(), templateData.intParams.size(), templateData.boolParams.size());
-
+      std::ostringstream file;
       file.imbue(std::locale::classic());
       file.precision(std::numeric_limits<double>::max_digits10);
       file << "{\n";
@@ -286,8 +298,28 @@ public:
 
       file << "\n  }\n";
       file << "}\n";
-      file.close();
-      OFX::Log::print("[TemplateManager] saveTemplate: Successfully saved template '%s' to %s", templateData.name.c_str(), filepath.c_str());
+      const std::string jsonOut = file.str();
+#ifdef _WIN32
+      const std::wstring wfp = utf8ToWideWin(filepath);
+      FILE *fp = wfp.empty() ? nullptr : _wfopen(wfp.c_str(), L"wb");
+#else
+      FILE *fp = std::fopen(filepath.c_str(), "wb");
+#endif
+      if (!fp) {
+        errorMsg = "Failed to create template file";
+        OFX::Log::error(true, "[TemplateManager] saveTemplate: Failed to open file for writing: %s", filepath.c_str());
+        return false;
+      }
+      const bool okWrite = std::fwrite(jsonOut.data(), 1, jsonOut.size(), fp) == jsonOut.size();
+      const bool okClose = std::fclose(fp) == 0;
+      if (!okWrite || !okClose) {
+        errorMsg = "Failed to write template file";
+        OFX::Log::error(true, "[TemplateManager] saveTemplate: Write failed: %s", filepath.c_str());
+        return false;
+      }
+      OFX::Log::print("[TemplateManager] saveTemplate: Successfully saved template '%s' to %s (%zu double, %zu int, %zu bool params)",
+                      templateData.name.c_str(), filepath.c_str(),
+                      templateData.doubleParams.size(), templateData.intParams.size(), templateData.boolParams.size());
       return true;
     } catch (const std::exception& e) {
       errorMsg = std::string("Exception during save: ") + e.what();
@@ -303,16 +335,24 @@ public:
   static bool loadTemplate(const std::string& filepath, TemplateData& templateData, std::string& errorMsg) {
     OFX::Log::print("[TemplateManager] loadTemplate: Starting load from: %s", filepath.c_str());
     try {
-      std::ifstream file(filepath);
-      if (!file.is_open()) {
+#ifdef _WIN32
+      const std::wstring wfp = utf8ToWideWin(filepath);
+      FILE *fp = wfp.empty() ? nullptr : _wfopen(wfp.c_str(), L"rb");
+#else
+      FILE *fp = std::fopen(filepath.c_str(), "rb");
+#endif
+      if (!fp) {
         errorMsg = "Failed to open template file";
         OFX::Log::error(true, "[TemplateManager] loadTemplate: Failed to open file: %s", filepath.c_str());
         return false;
       }
       OFX::Log::print("[TemplateManager] loadTemplate: File opened successfully, reading content...");
 
-      std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-      file.close();
+      std::string content;
+      char buf[4096];
+      size_t nRead = 0;
+      while ((nRead = std::fread(buf, 1, sizeof(buf), fp)) > 0) content.append(buf, nRead);
+      std::fclose(fp);
       OFX::Log::print("[TemplateManager] loadTemplate: Read %zu bytes from file", content.length());
 
       size_t namePos = content.find("\"name\"");
@@ -417,16 +457,17 @@ public:
         closedir(d);
       }
 #elif defined(_WIN32)
-      WIN32_FIND_DATAA findData;
-      HANDLE hFind = FindFirstFileA((dir + "\\*.json").c_str(), &findData);
+      WIN32_FIND_DATAW findData;
+      const std::wstring wpat = utf8ToWideWin(dir + "\\*.json");
+      HANDLE hFind = wpat.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW(wpat.c_str(), &findData);
       if (hFind != INVALID_HANDLE_VALUE) {
         do {
-          std::string filename = findData.cFileName;
+          std::string filename = wideToUtf8Win(std::wstring(findData.cFileName));
           if (filename.length() > 5) {
             std::string name = filename.substr(0, filename.length() - 5);
             templates.push_back(name);
           }
-        } while (FindNextFileA(hFind, &findData));
+        } while (FindNextFileW(hFind, &findData));
         FindClose(hFind);
       }
 #else
@@ -464,7 +505,13 @@ public:
 #endif
       OFX::Log::print("[TemplateManager] deleteTemplate: Deleting file: %s", filepath.c_str());
 
-      if (remove(filepath.c_str()) == 0) {
+#ifdef _WIN32
+      const std::wstring wfp = utf8ToWideWin(filepath);
+      const bool removed = !wfp.empty() && _wremove(wfp.c_str()) == 0;
+#else
+      const bool removed = remove(filepath.c_str()) == 0;
+#endif
+      if (removed) {
         OFX::Log::print("[TemplateManager] deleteTemplate: Successfully deleted template '%s'", name.c_str());
         return true;
       } else {
@@ -548,43 +595,39 @@ static const char* getOpenCLErrorString(cl_int error) {
 }
 
 static std::string getBundleDirectory() {
-#ifdef __APPLE__
-  char path[1024];
-  uint32_t size = sizeof(path);
-  if (_NSGetExecutablePath(path, &size) == 0) {
-    // Path is like: /path/to/FadedBalancerPro.ofx.bundle/Contents/MacOS/FadedBalancerPro.ofx
-    std::string execPath(path);
-    size_t pos = execPath.find(".ofx.bundle");
-    if (pos != std::string::npos) {
-      return execPath.substr(0, pos + 11); // Include .ofx.bundle
-    }
-  }
-  return "";
-#elif defined(_WIN32)
+#ifdef _WIN32
   HMODULE hModule = NULL;
-  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                      GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                     (LPCSTR)&getBundleDirectory, &hModule);
+                     reinterpret_cast<LPCWSTR>(&getBundleDirectory), &hModule);
   if (hModule != NULL) {
-    char path[MAX_PATH];
-    GetModuleFileNameA(hModule, path, MAX_PATH);
-    std::string dllPath(path);
-    size_t pos = dllPath.find_last_of("\\/");
-    if (pos != std::string::npos) {
-      return dllPath.substr(0, pos);
+    std::vector<wchar_t> wpath(32768, L'\0');
+    DWORD len = GetModuleFileNameW(hModule, wpath.data(), DWORD(wpath.size()));
+    if (len > 0 && len < wpath.size()) {
+      std::string dllPath = wideToUtf8Win(std::wstring(wpath.data(), len));
+      size_t pos = dllPath.find_last_of("\\/");
+      if (pos != std::string::npos) {
+        return dllPath.substr(0, pos);
+      }
     }
   }
   return "";
 #else
-  // Linux
-  char path[1024];
-  ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
-  if (len != -1) {
-    path[len] = '\0';
-    std::string execPath(path);
-    size_t pos = execPath.find_last_of("/");
+  // Resolve the path of THIS .ofx shared library (not the host executable!)
+  // via dladdr so OpenCL kernels load cleanly on macOS and Linux.
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<const void*>(&getBundleDirectory), &info) != 0 &&
+      info.dli_fname && info.dli_fname[0] != '\0') {
+    std::string libPath(info.dli_fname);
+#ifdef __APPLE__
+    size_t bpos = libPath.find(".ofx.bundle");
+    if (bpos != std::string::npos) {
+      return libPath.substr(0, bpos + 11);
+    }
+#endif
+    size_t pos = libPath.find_last_of("/");
     if (pos != std::string::npos) {
-      return execPath.substr(0, pos);
+      return libPath.substr(0, pos);
     }
   }
   return "";
@@ -598,6 +641,7 @@ static std::string loadKernelSource(const std::string& filename) {
 #ifdef __APPLE__
   if (!bundleDir.empty()) {
     searchPaths.push_back(bundleDir + "/Contents/Resources/" + filename);
+    searchPaths.push_back(bundleDir + "/" + filename);
   }
   searchPaths.push_back("./Contents/Resources/" + filename);
 #elif defined(_WIN32)
@@ -617,11 +661,18 @@ static std::string loadKernelSource(const std::string& filename) {
 #endif
 
   for (const auto& path : searchPaths) {
-    std::ifstream file(path);
-    if (file.is_open()) {
-      std::string content((std::istreambuf_iterator<char>(file)),
-                          std::istreambuf_iterator<char>());
-      file.close();
+#ifdef _WIN32
+    const std::wstring wpath = utf8ToWideWin(path);
+    FILE *fp = wpath.empty() ? nullptr : _wfopen(wpath.c_str(), L"rb");
+#else
+    FILE *fp = std::fopen(path.c_str(), "rb");
+#endif
+    if (fp) {
+      std::string content;
+      char buf[4096];
+      size_t nRead = 0;
+      while ((nRead = std::fread(buf, 1, sizeof(buf), fp)) > 0) content.append(buf, nRead);
+      std::fclose(fp);
       OFX::Log::print("[OpenCL] Loaded kernel from: %s (%zu bytes)", path.c_str(), content.length());
       return content;
     }
@@ -1409,7 +1460,11 @@ void FadedBalancerUnifiedProcessor::process() {
 
   OFX::Log::error(true,
                   "[FadedBalancerUnifiedProcessor] No host-memory GPU bridge was available; using CPU fallback");
-  OFX::ImageProcessor::process();
+  // Invoke the CPU multithreaded path directly so host GPU flags on non-float
+  // or RGB host images cannot re-enter zero-copy float RGBA GPU kernels.
+  preProcess();
+  multiThread();
+  postProcess();
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1620,6 +1675,7 @@ HostMemoryGPUResult FadedBalancerUnifiedProcessor::processHostMemoryCUDA() {
   auto fail = [&](const char *stage, cudaError_t error) {
     OFX::Log::error(true, "[GPUBridge][CUDA] %s failed: %s", stage,
                     cudaGetErrorString(error));
+    cudaGetLastError();
     cleanup();
     return HostMemoryGPUResult::Failed;
   };
@@ -2861,6 +2917,15 @@ public:
     rois.setRegionOfInterest(*_srcClip, args.regionOfInterest);
     if (_match.reference)
       rois.setRegionOfInterest(*_match.reference, OfxRectD{0, 0, 0, 0});
+  }
+  void getFramesNeeded(const OFX::FramesNeededArguments &args,
+                       OFX::FramesNeededSetter &frames) override {
+    const OfxRangeD current = {args.time, args.time};
+    if (_srcClip)
+      frames.setFramesNeeded(*_srcClip, current);
+    if (_match.reference && _match.reference->isConnected() &&
+        _referenceSplitPreview && _referenceSplitPreview->getValueAtTime(args.time))
+      frames.setFramesNeeded(*_match.reference, current);
   }
   bool getTimeDomain(OfxRangeD &range) override {
     if (!_match.reference || !_srcClip->isConnected())
@@ -4360,7 +4425,10 @@ void FadedBalancerUnified::resetAutoUnfadeSolution() {
     _liveBalanceBaseText.clear();
   }
   _isAnalyzingFrame = true;
+  bool editOpen = false;
   try {
+    beginEditBlock("Reset Balance");
+    editOpen = true;
     _densityBaseOffset->setValue(0.0, 0.0, 0.0);
     _densityDyeGain->setValue(1.0, 1.0, 1.0);
     _densityMidGamma->setValue(1.0, 1.0, 1.0);
@@ -4376,7 +4444,11 @@ void FadedBalancerUnified::resetAutoUnfadeSolution() {
     _rangeRecoveryMode->setValue(0);
     _analysisStatus->setValue("Not analyzed");
     _dyeHealthStatus->setValue("Not analyzed");
-  } catch (...) {}
+    endEditBlock();
+    editOpen = false;
+  } catch (...) {
+    if (editOpen) endEditBlock();
+  }
   _isAnalyzingFrame = false;
 }
 
@@ -5005,8 +5077,9 @@ void FadedBalancerUnified::pickNeutralAtPosition(double time) {
     // DIAMANT exposes a plain number pair. New picks use fractions of the
     // image. Older projects with a pixel position still use canonical coordinates.
     const bool fractions = _shotBalance && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    const double par = (image->getPixelAspectRatio() > 1e-4) ? image->getPixelAspectRatio() : 1.0;
     const double px = useCenter ? w * .5 : fractions ? x * (w - 1)
-                                                       : x * scale.x / image->getPixelAspectRatio() - bounds.x1;
+                                                       : x * scale.x / par - bounds.x1;
     const double py = useCenter ? h * .5 : fractions ? y * (h - 1) : y * scale.y - bounds.y1;
     if (!(px >= 0 && px < w && py >= 0 && py < h))
       throw std::runtime_error("Place the neutral point inside the image.");
@@ -5576,11 +5649,15 @@ void FadedBalancerUnified::changedParam(const OFX::InstanceChangedArgs &p_Args,
 }
 
 void FadedBalancerUnified::getClipPreferences(OFX::ClipPreferencesSetter &p_Args) {
-  p_Args.setOutputPremultiplication(OFX::eImageUnPreMultiplied);
+  if (_srcClip && _srcClip->isConnected()) {
+    p_Args.setOutputPremultiplication(_srcClip->getPreMultiplication());
+  } else {
+    p_Args.setOutputPremultiplication(OFX::eImageUnPreMultiplied);
+  }
 
   // Keep the host's native clip depth. Integer restoration pipelines are
   // converted to packed float by the GPU bridge and converted back on output.
-  OFX::Log::print("[FadedBalancerUnified] getClipPreferences: Preserving host-native clip bit depth");
+  OFX::Log::print("[FadedBalancerUnified] getClipPreferences: Preserving host-native clip bit depth and premultiplication");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
