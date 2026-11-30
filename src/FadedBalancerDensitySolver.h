@@ -310,7 +310,11 @@ inline bool gatherFrameSamples(ReadPixel read, int x1, int y1, int x2, int y2,
       const float maxC = std::max(px[0], std::max(px[1], px[2]));
       const float minC = std::min(px[0], std::min(px[1], px[2]));
       const float pxLuma = px[0] * 0.2126f + px[1] * 0.7152f + px[2] * 0.0722f;
-      if (maxC <= 0.025f || pxLuma <= 0.020f || minC >= 0.990f) continue;
+      // Skip near-black, white-clipped, and single-channel zero-clipped pixels
+      // (a zero-clipped channel hits -log10(eps) ~= 4.0 and corrupts density
+      // spans on saturated shadows or overscan film borders).
+      if (maxC <= 0.025f || pxLuma <= 0.020f || minC <= 0.002f || minC >= 0.990f)
+        continue;
 
       Sample sp;
       sp.r = px[0]; sp.g = px[1]; sp.b = px[2];
@@ -458,19 +462,44 @@ inline float toneNeutralAt(const ToneBalance &t, int k, float v) {
 // Five evenly spaced tones between the ladder's white (row 0) and black (row
 // n - 1), read off the measured neutral ladder with green as the axis. Green
 // is the identity, so whatever tone curve the anchor dye implied is not kept.
+// On low-key night shots whose brightest measured neutral sits deep in the
+// midtones (g[0] > 0.20) with a faded dye below green, extrapolating parallel
+// to green below g[0] predicts negative density and crushes sparse highlights
+// green; extend the bright end down toward specular white along the measured
+// positive dye slope so highlights stay neutral.
 inline ToneBalance toneFromLadder(const double ladder[][3], int n) {
   ToneBalance t = {1, 0.0f, 2.0f, 3.0f, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}};
   std::vector<double> g(n);
-  for (int i = 0; i < n; ++i) g[i] = i ? std::max(ladder[i][1], g[i - 1] + 1e-3) : ladder[0][1];
+  std::vector<double> lr(n), lb(n);
+  for (int i = 0; i < n; ++i) {
+    g[i] = i ? std::max(ladder[i][1], g[i - 1] + 1e-3) : ladder[0][1];
+    lr[i] = ladder[i][0];
+    lb[i] = ladder[i][2];
+  }
+  if (n >= 2 && g[0] > 0.20 &&
+      (lr[0] < g[0] - 0.06 || lb[0] < g[0] - 0.06)) {
+    const double gExt = 0.05;
+    const double gSpan = std::max(0.10, g[n - 1] - g[0]);
+    const double sR = std::max(0.15, std::min(1.0, (lr[n - 1] - lr[0]) / gSpan));
+    const double sB = std::max(0.15, std::min(1.0, (lb[n - 1] - lb[0]) / gSpan));
+    double rExt = std::max(0.0, lr[0] - sR * (g[0] - gExt));
+    double bExt = std::max(0.0, lb[0] - sB * (g[0] - gExt));
+    if (lr[0] < g[0]) rExt = std::min(rExt, gExt);
+    if (lb[0] < g[0]) bExt = std::min(bExt, gExt);
+    g.insert(g.begin(), gExt);
+    lr.insert(lr.begin(), rExt);
+    lb.insert(lb.begin(), bExt);
+  }
+  const int m = static_cast<int>(g.size());
   t.white = static_cast<float>(g[0]);
-  t.black = static_cast<float>(g[n - 1]);
+  t.black = static_cast<float>(g[m - 1]);
   for (int j = 0; j < kToneCount; ++j) {
-    double y = g[0] + (g[n - 1] - g[0]) * j / 4.0;
+    double y = g[0] + (g[m - 1] - g[0]) * j / 4.0;
     int i = 1;
-    while (i < n - 1 && y > g[i]) ++i;
+    while (i < m - 1 && y > g[i]) ++i;
     double u = (y - g[i - 1]) / std::max(1e-6, g[i] - g[i - 1]);
-    double xr = ladder[i - 1][0] + u * (ladder[i][0] - ladder[i - 1][0]);
-    double xb = ladder[i - 1][2] + u * (ladder[i][2] - ladder[i - 1][2]);
+    double xr = lr[i - 1] + u * (lr[i] - lr[i - 1]);
+    double xb = lb[i - 1] + u * (lb[i] - lb[i - 1]);
     setToneOffsets(t, j, static_cast<float>(xr - y), static_cast<float>(xb - y));
   }
   normalizeTone(t);
@@ -1222,6 +1251,59 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
       solveCurves();
     }
   }
+  // Post-refinement healthy-print / midtone-subject guard: after grey-pixel
+  // refinement has converged, verify that at least one non-anchor channel
+  // exhibits either real dye contrast divergence (growing toward black rather
+  // than a midtone-only portrait/wall belly that collapses back to neutral at
+  // white and black) or a consistent same-sign base stain across white and
+  // black. Balanced prints with warm faces or coloured walls fail closed here.
+  if (!hasNeutralHint && archetype == 0) {
+    bool hasRealFadeOrStain = false;
+    for (int c = 0; c < 3; ++c) {
+      if (c == anchor) continue;
+      const double oW = ladder[0][c] - ladder[0][anchor];
+      const double oM = ladder[kLadder / 2][c] - ladder[kLadder / 2][anchor];
+      const double oB = ladder[kLadder - 1][c] - ladder[kLadder - 1][anchor];
+      const double absLogG = std::abs(std::log(std::max(0.25, result.dyeGain[c])));
+      const bool dyeSlopeFade =
+          (absLogG >= 0.18 && std::abs(oB - oW) >= 0.10 &&
+           std::abs(oB) >= 0.60 * std::abs(oM)) ||
+          (std::abs(oB) >= 0.14 && std::abs(oB - oW) >= 0.10 &&
+           std::abs(oB) >= 0.70 * std::abs(oM));
+      const bool uniformBaseStain =
+          std::abs(oW) >= 0.07 && std::abs(oB) >= 0.07 && (oW * oB > 0.0) &&
+          std::abs(oM) <= 1.65 * std::max(std::abs(oW), std::abs(oB));
+      if (dyeSlopeFade || uniformBaseStain) {
+        hasRealFadeOrStain = true;
+        break;
+      }
+    }
+    if (!hasRealFadeOrStain) {
+      for (int c = 0; c < 3; ++c) {
+        result.baseOffset[c] = 0.0;
+        result.dyeGain[c] = 1.0;
+        result.midGamma[c] = 1.0;
+      }
+      result.crosstalk = 0.0;
+      result.tone.on = 0;
+      result.alreadyBalanced = true;
+      result.detected = false;
+      result.neutralSamples = spine.size();
+      std::ostringstream st;
+      st << "No dye fade detected: all dye records healthy, no base stain ("
+         << result.framesSampled << (result.framesSampled == 1 ? " frame)" : " frames)")
+         << " - pick an archetype or Neutral Hint to force";
+      result.statusMessage = st.str();
+      std::ostringstream health;
+      health << "Cyan(R) " << static_cast<int>(std::round(result.dyeHealth[0] * 100.0)) << "% | "
+             << "Magenta(G) " << static_cast<int>(std::round(result.dyeHealth[1] * 100.0)) << "% | "
+             << "Yellow(B) " << static_cast<int>(std::round(result.dyeHealth[2] * 100.0))
+             << "% | Left untouched";
+      result.healthMessage = health.str();
+      return result;
+    }
+  }
+
   if (result.oneColorScene) {
     for (int c = 0; c < 3; ++c) {
       result.baseOffset[c] *= 0.45;
