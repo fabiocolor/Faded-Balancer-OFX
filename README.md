@@ -139,4 +139,4 @@ See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed instructio
 
 If you prefer to build the plugin yourself (e.g. on Linux or to customize the build), see [README_UNIFIED_BUILD.md](README_UNIFIED_BUILD.md). You need CMake, a C++17 compiler, and optionally CUDA or OpenCL. Most users should use the [release ZIP files](https://github.com/fabiocolor/Faded-Balancer-OFX/releases) instead.
 
-Releases are built locally; the former GitHub Actions release workflows are kept for reference in `.ci-archive/github-actions/` (not run).
+Releases for every platform are built locally by Fabio. There are no GitHub Actions or CI workflows. Former workflow files are kept for reference only in `.ci-archive/github-actions/` and are not run.

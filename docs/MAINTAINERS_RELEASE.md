@@ -7,14 +7,15 @@ End-user install instructions:
 - `docs/INSTALL_MACOS.md`
 - `docs/INSTALL_HELP.md`
 
-Maintainer release/CI references:
+Maintainer release references:
 - `docs/WINDOWS_RELEASE_SIGNING.md`
 - `docs/MACOS_RELEASE_TRUST.md`
 - `packaging/README.md`
 
 Policy:
 - Public GitHub release assets should remain end-user friendly.
-- Technical security/submission material should remain in CI artifacts (maintainer use).
+- Technical security and submission material should remain with the maintainer, not in public release downloads.
+- No GitHub Actions or any CI workflows. Never add `.github/workflows`. Releases for every platform are built locally by Fabio.
 
 Winget/automation note (Windows installer):
 - Use explicit Inno silent switches in manifests:
