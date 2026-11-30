@@ -21,6 +21,14 @@ If needed, see [Install help](INSTALL_HELP.md).
    `C:\Program Files\Common Files\OFX\Plugins\`
 3. Restart your host.
 
+## Option 3: No administrator rights (managed / workshop laptops)
+
+If you cannot write to `C:\Program Files\Common Files\OFX\Plugins\`:
+
+1. Extract `FadedBalancerPro.ofx.bundle` from `FadedBalancerPro-ofx-bundle-win64.zip` into a folder you own (for example `%LOCALAPPDATA%\OFX\Plugins\`).
+2. Set the user environment variable `OFX_PLUGIN_PATH` to that folder (Start → *Edit environment variables for your account* → **New…** → `OFX_PLUGIN_PATH` = `C:\Users\<you>\AppData\Local\OFX\Plugins`).
+3. Restart DaVinci Resolve, Nuke, Natron, or your OFX host.
+
 ### DustBuster+ 15
 
 If the effect is missing from **Add Filter**, check **Configuration → General → OFX plugins**. On a workstation that uses DIAMANT's allowlist, include `FadedBalancerPro` under `[bundles]` and `com.fabiocolor.FadedBalancer` under `[plugins]` in `<DIAMANT installation>\bin64\config\OFXPluginWhitelist.txt`. Preserve the existing entries and restart DustBuster+. Look for the effect under **Fabio Color**.

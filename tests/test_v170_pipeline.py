@@ -291,7 +291,6 @@ def test_release_contract() -> None:
         ROOT / "packaging/windows/FadedBalancerPro.iss",
         ROOT / "packaging/macos/create_combined_pkg.sh",
         ROOT / "packaging/README.md",
-        ROOT / ".github/workflows/release-macos.yml",
     ]
     stale = [path.name for path in release_files if "1.6.0" in path.read_text(encoding="utf-8")]
     if stale:

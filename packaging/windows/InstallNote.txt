@@ -3,4 +3,8 @@ FadedBalancer Pro - Installer note
 This installer places the plugin in:
 C:\Program Files\Common Files\OFX\Plugins\FadedBalancerPro.ofx.bundle
 
-After finishing, restart DaVinci Resolve (or your video application) if it was open.
+Please close DaVinci Resolve (or your OFX host) before continuing; any older
+version of FadedBalancerPro.ofx.bundle will be cleanly replaced.
+
+No admin rights? Use FadedBalancerPro-ofx-bundle-win64.zip in a user folder
+and set the user environment variable OFX_PLUGIN_PATH to that folder.

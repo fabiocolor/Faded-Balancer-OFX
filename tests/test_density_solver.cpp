@@ -507,6 +507,48 @@ int main() {
            pRes.detected);
   }
 
+  // Odd resolution (721x577), non-finite/negative/super-white inputs, and
+  // extreme tone-curve parameter stress must stay finite and never crash.
+  {
+    const int W = 721, H = 577;
+    auto readOdd = [&](int x, int y, float out[4]) -> bool {
+      out[3] = 1.0f;
+      if (x == 0 && y == 0) { out[0] = std::numeric_limits<float>::quiet_NaN(); out[1] = out[2] = 0.5f; return true; }
+      if (x == 1 && y == 0) { out[0] = std::numeric_limits<float>::infinity(); out[1] = out[2] = 0.5f; return true; }
+      if (x == 2 && y == 0) { out[0] = -0.25f; out[1] = 2.5f; out[2] = 0.5f; return true; }
+      float v = 0.08f + 0.72f * float(x) / float(W);
+      out[0] = densityToIntensity(fadeDensity(intensityToDensity(v), 0));
+      out[1] = densityToIntensity(fadeDensity(intensityToDensity(v), 1));
+      out[2] = densityToIntensity(fadeDensity(intensityToDensity(v), 2));
+      return true;
+    };
+    std::vector<Sample> oddSamples;
+    NoiseAccumulator oddNoise;
+    expect(gatherFrameSamples(readOdd, 0, 0, W, H, false, 15000, oddSamples, oddNoise),
+           "odd resolution 721x577 gather succeeded", double(oddSamples.size()));
+    SolverInputs oi = in;
+    oi.framesSampled = 1;
+    oi.toneCurve = true;
+    SolverResult oRes = solveOpticalDensity(oddSamples, oddNoise, oi);
+    expect(oRes.detected && oRes.tone.on, "odd resolution faded frame solved", oRes.dyeHealth[0]);
+    UnfadeSettings ex;
+    ex.strength = 1.0f;
+    ex.tone = oRes.tone;
+    ex.tone.limit = 0.0f;
+    for (int j = 0; j < 5; ++j) {
+      ex.tone.warm[j] = (j % 2) ? 100.0f : -100.0f;
+      ex.tone.tint[j] = -100.0f;
+    }
+    normalizeTone(ex.tone);
+    const float vals[4][3] = {{-0.2f, -0.1f, 0.0f}, {0.5f, 0.5f, 0.5f}, {2.5f, 3.0f, 1.8f}, {0.0f, 0.0f, 0.0f}};
+    for (auto &tv : vals) {
+      float r = tv[0], g = tv[1], b = tv[2];
+      applyBalance(ex, r, g, b);
+      expect(std::isfinite(r) && std::isfinite(g) && std::isfinite(b),
+             "extreme tone + negative/super-white stays finite", r);
+    }
+  }
+
   // Disagreement is zero for identical solutions and grows with a cast.
   {
     UnfadeSettings a;

@@ -22,6 +22,14 @@ The Linux release bundle is prebuilt with **CUDA + OpenCL + CPU** support (with 
    `/usr/OFX/Plugins/`
 3. Restart your host.
 
+## Option 3: No root / sudo rights (managed / workshop workstations)
+
+```bash
+OFX_INSTALL_DIR="$HOME/.local/share/OFX/Plugins" ./install.sh
+export OFX_PLUGIN_PATH="$HOME/.local/share/OFX/Plugins${OFX_PLUGIN_PATH:+:$OFX_PLUGIN_PATH}"
+```
+Add the `export OFX_PLUGIN_PATH=...` line to `~/.profile` or `~/.bashrc` and restart your host.
+
 ### Optional file picker dialog helper
 
 For the **Choose Still...** and **Export LUT** native file dialogs on Linux, install either `zenity` (GNOME/Ubuntu) or `kdialog` (KDE) if not already installed. Nuke and Natron also provide their own built-in folder browse buttons next to the path fields.
