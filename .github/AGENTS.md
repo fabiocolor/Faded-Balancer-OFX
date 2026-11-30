@@ -5,11 +5,11 @@
 - `previous_versions/`: archive prior `.dctl` before major edits.
 - `docs/`: public docs (background, presets, FAQ). Do not link `internal/` here.
 - `tools/`: Python helpers (`verify_vendor_readme.py`, `validate_presets.py`).
-- `.github/`: CI and agent docs. `.githooks/`: optional local hooks.
+- `.github/`: agent docs. `.githooks/`: optional local hooks.
 
 ## Build, Run, Validate
 - No build: `.dctl` is the deliverable (used directly in Resolve).
-- Vendor check: `python3 tools/verify_vendor_readme.py` (also run in CI).
+- Vendor check: `python3 tools/verify_vendor_readme.py` (run locally).
 - Preset validation (if present): `python3 tools/validate_presets.py presets/presets_auto.json` (or a local JSON).
 - Optional hook: `git config core.hooksPath .githooks` to run vendor check on commit.
 
@@ -31,7 +31,7 @@
 - Identity: defaults with preset=None yield output ≈ input.
 - Presets: selecting a preset then toggling back to None restores baseline.
 - NaN prevention: clamp inputs in pow/log with `safe_pow` (epsilon `1e-9f`).
-- CI rule: PRs that modify `internal/docs/vendor/bmd-dctl/README.md` must carry label `vendor-docs-update`.
+- If a change modifies `internal/docs/vendor/bmd-dctl/README.md`, say so in the PR and use the `vendor-docs-update` label. Do not add a GitHub Action to enforce this.
 - PR body should note vendor status: `Vendor check: OK` (or list newly verified intrinsics).
 
 ## Commits & PRs
@@ -49,3 +49,6 @@
 
 ## Out of Scope
 - No external deps or multi‑file refactors; keep single‑file DCTL portability.
+
+## GitHub Actions
+- No GitHub Actions or any CI workflows. Never add `.github/workflows`. Releases for every platform are built locally by Fabio.

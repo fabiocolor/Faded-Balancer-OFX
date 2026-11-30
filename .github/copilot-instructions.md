@@ -26,9 +26,10 @@ Purpose: Enable AI coding agents to safely extend / maintain the DCTL plugin wit
 - After preset changes: ensure selecting a preset then toggling back to "None" returns to original look (since UI values never changed).
 - Avoid NaNs: clamp inputs in any new pow/log with same `safe_pow` pattern (epsilon `1e-9f`).
 
-## Tooling & CI
+## Tooling
 - Python helper: `tools/verify_vendor_readme.py` (run locally: `python3 tools/verify_vendor_readme.py`) ensures vendor keyword coverage.
-- GitHub Action `verify-vendor-readme.yml` fails PRs that modify `internal/docs/vendor/bmd-dctl/README.md` without label `vendor-docs-update`.
+- No GitHub Actions or any CI workflows. Never add `.github/workflows`. Releases for every platform are built locally by Fabio.
+- Run `python3 tools/verify_vendor_readme.py` locally. If you modify `internal/docs/vendor/bmd-dctl/README.md`, add the `vendor-docs-update` label and reference the vendor release in the PR body. Do not add a GitHub Action for this.
 - If you touch that vendor README, add the label and reference the vendor release in the PR body.
 
 ## Authoritative Vendor Reference (MANDATORY BEFORE CHANGES)

@@ -39,3 +39,6 @@ The project includes Python scripts for validation. To run them, you will need P
 ## Authoritative Vendor Reference
 
 Before planning, advising on, or implementing any DCTL-related feature, you MUST first consult the authoritative Blackmagic Design DCTL reference stored under `internal/docs/vendor/bmd-dctl/`. This is the single source of truth for DCTL capabilities (e.g., file access, LUT handling, available functions). Do not rely on general knowledge; always verify against this local documentation.
+
+## GitHub Actions
+- No GitHub Actions or any CI workflows. Never add `.github/workflows`. Releases for every platform are built locally by Fabio.
