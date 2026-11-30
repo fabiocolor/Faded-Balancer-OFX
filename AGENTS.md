@@ -28,3 +28,6 @@ One unified OFX plug-in with a CPU fallback and host-selected GPU backends. This
 - Keep the math and stage order of every backend in sync. Backend failures must fail the render.
 - Keep plug-in, About, packaging and workflow versions aligned. Keep the default bundle free of extra platform metadata files (see `docs/`).
 - Run the pipeline test and per-backend syntax checks after changes. Report host-tested and code-compatible targets separately; never claim a host or backend you did not run.
+
+## GitHub Actions
+- No GitHub Actions or any CI workflows. Never add `.github/workflows`. Releases for every platform are built locally by Fabio.

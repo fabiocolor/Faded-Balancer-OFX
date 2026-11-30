@@ -12,7 +12,7 @@ plug-in bundles for normal use are published on the [Releases](https://github.co
 
 2. **macOS:** No extra tools; `pkgbuild` is built in.
 3. **Windows:** [Inno Setup](https://jrsoftware.org/iscc.php) (install the "Inno Setup Compiler").
-4. **Linux:** `tar` (release workflow stages `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, `docs/INSTALL_LINUX.md`, and `FadedBalancerPro.ofx.bundle`).
+4. **Linux:** `tar`. After the local Linux build, stage `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, `docs/INSTALL_LINUX.md`, and `FadedBalancerPro.ofx.bundle` into the release tarball.
 
 ## Create installers
 
@@ -39,7 +39,8 @@ Update `MyAppVersion` in the `.iss` when releasing a new version.
 ### Linux (self-contained `.tar.gz` with `install.sh` and `uninstall.sh`)
 
 1. Build the plugin into `build_unified/FadedBalancerPro.ofx.bundle` (with CUDA static `cudart` + OpenCL + CPU).
-2. Stage `FadedBalancerPro.ofx.bundle`, `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, and `docs/INSTALL_LINUX.md` into `FadedBalancerPro-1.9.0-linux-x86_64.tar.gz` (automated by `.github/workflows/release-linux.yml`).
+2. Stage `FadedBalancerPro.ofx.bundle`, `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, and `docs/INSTALL_LINUX.md` into `FadedBalancerPro-1.9.0-linux-x86_64.tar.gz`.
+3. After the Linux build, confirm the plug-in does not link `libcudart` (`ldd`) and does not import `std::filesystem` (`nm -D -u … | grep St10filesystem` must be empty). That ABI check is a local step, not a CI job.
 
 ## Release
 
@@ -52,4 +53,4 @@ Public release assets should be user-facing only:
 - **Linux installer tarball:** `FadedBalancerPro-<version>-linux-x86_64.tar.gz` (contains `install.sh`, `uninstall.sh`, bundle, and `INSTALL_LINUX.md`)
 - Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`, `INSTALL_LINUX.md`
 
-Keep technical diagnostics/check files in CI artifacts, not in public release downloads.
+Keep technical diagnostics and check files with the maintainer, not in public release downloads.
