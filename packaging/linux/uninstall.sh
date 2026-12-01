@@ -4,11 +4,22 @@ set -euo pipefail
 TARGET_DIR="${OFX_INSTALL_DIR:-/usr/OFX/Plugins}"
 BUNDLE_DST="${TARGET_DIR}/FadedBalancerPro.ofx.bundle"
 
-run_priv() {
+needs_sudo() {
   if [ "$(id -u)" -eq 0 ]; then
-    "$@"
-  else
+    return 1
+  fi
+  local check="${TARGET_DIR}"
+  while [ ! -e "${check}" ] && [ "${check}" != "/" ]; do
+    check="$(dirname "${check}")"
+  done
+  [ ! -w "${check}" ]
+}
+
+run_priv() {
+  if needs_sudo; then
     sudo "$@"
+  else
+    "$@"
   fi
 }
 

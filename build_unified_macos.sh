@@ -13,6 +13,7 @@
 #   --clean      Clean build directory before building
 #   --release    Build in release mode (default is release)
 #   --debug      Build in debug mode with symbols
+#   --no-install Build bundle only without installing to system OFX folder
 #   --help       Show this help message
 #
 ################################################################################
@@ -22,6 +23,7 @@ set -e  # Exit on error
 # Parse command line arguments
 CLEAN_BUILD=0
 BUILD_TYPE="Release"
+SKIP_INSTALL=0
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -35,6 +37,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --release)
             BUILD_TYPE="Release"
+            shift
+            ;;
+        --no-install)
+            SKIP_INSTALL=1
             shift
             ;;
         --help)
@@ -74,16 +80,22 @@ mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 # Configure with CMake
-echo "Configuring CMake..."
+ENABLE_LOGGING="OFF"
+if [ "$BUILD_TYPE" = "Debug" ]; then
+    ENABLE_LOGGING="ON"
+fi
+echo "Configuring CMake (logging by default: $ENABLE_LOGGING)..."
 cmake .. \
     -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
     -DUSE_UNIFIED=ON \
+    -DENABLE_LOGGING_BY_DEFAULT=$ENABLE_LOGGING \
     -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
 # Build
 echo ""
 echo "Building plugin..."
-cmake --build . --config $BUILD_TYPE -j$(sysctl -n hw.ncpu)
+JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+cmake --build . --config $BUILD_TYPE -j"$JOBS"
 
 # Check if build was successful
 if [ $? -eq 0 ]; then
@@ -100,12 +112,19 @@ if [ $? -eq 0 ]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then
         ls -lh "$BUNDLE_PATH/Contents/MacOS/" 2>/dev/null || echo "  (Plugin files present)"
     elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-        ls -lh "$BUNDLE_PATH/Contents/Linux-x86_64/" 2>/dev/null || echo "  (Plugin files present)"
+        ls -lh "$BUNDLE_PATH/Contents/Linux-x86-64/" 2>/dev/null || echo "  (Plugin files present)"
     fi
     if [ -d "$BUNDLE_PATH/Contents/Resources" ]; then
         echo ""
         echo "Resources:"
         ls -lh "$BUNDLE_PATH/Contents/Resources/"
+    fi
+
+    if [ $SKIP_INSTALL -eq 1 ]; then
+        echo ""
+        echo "Skipping system install (--no-install)."
+        echo "Done!"
+        exit 0
     fi
 
     # Install plugin
@@ -122,7 +141,7 @@ if [ $? -eq 0 ]; then
     elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
         # Linux
         SYSTEM_PLUGIN_DIR="/usr/OFX/Plugins"
-        OFX_FILE="$BUNDLE_PATH/Contents/Linux-x86_64/FadedBalancerPro.ofx"
+        OFX_FILE="$BUNDLE_PATH/Contents/Linux-x86-64/FadedBalancerPro.ofx"
     else
         echo "❌ ERROR: Unsupported platform: $OSTYPE"
         exit 1
@@ -176,7 +195,7 @@ if [ $? -eq 0 ]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then
         ls -lh "$INSTALL_PATH/Contents/MacOS"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
     else
-        ls -lh "$INSTALL_PATH/Contents/Linux-x86_64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
+        ls -lh "$INSTALL_PATH/Contents/Linux-x86-64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
     fi
 
     echo ""

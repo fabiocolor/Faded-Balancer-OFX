@@ -1,8 +1,13 @@
-# FadedBalancer Pro - Windows Unified Build and Install Script
+﻿# FadedBalancer Pro - Windows Unified Build and Install Script
 # Builds and installs a single plugin with CUDA + OpenCL + CPU support
 #
-# Usage: .\build_unified.ps1
+# Usage: .\build_unified.ps1 [-NoInstall] [-EnableLogging]
 #
+
+param(
+    [switch]$NoInstall,
+    [switch]$EnableLogging
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -57,10 +62,11 @@ if (Test-Path $BUILD_DIR) {
 New-Item -Path $BUILD_DIR -ItemType Directory | Out-Null
 
 # Configure
-Write-Host "Configuring with CMake..." -ForegroundColor Yellow
+$logFlag = if ($EnableLogging) { "ON" } else { "OFF" }
+Write-Host "Configuring with CMake (logging by default: $logFlag)..." -ForegroundColor Yellow
 Set-Location $BUILD_DIR
 try {
-    cmake .. -DUSE_UNIFIED=ON -A x64
+    cmake .. -DUSE_UNIFIED=ON -DENABLE_LOGGING_BY_DEFAULT=$logFlag -A x64
 }
 catch {
     Write-Error "CMake configuration failed."
@@ -107,6 +113,12 @@ Write-Host ""
 Write-Host "The OFX host selects a backend compiled into this bundle:" -ForegroundColor Yellow
 Write-Host "  - CUDA, OpenCL, or CPU"
 Write-Host ""
+
+if ($NoInstall) {
+    Write-Host "Skipping system install (-NoInstall)." -ForegroundColor Yellow
+    Write-Host "Bundle ready for packaging at: $BUNDLE_PATH" -ForegroundColor Green
+    exit 0
+}
 
 # Install plugin
 Write-Host "Installing plugin..." -ForegroundColor Cyan
