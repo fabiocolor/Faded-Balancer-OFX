@@ -3,8 +3,8 @@
 # Build and Install script for FadedBalancer PRO - Unified Multi-GPU Version (macOS/Linux)
 # Supports: Metal + OpenCL + CPU fallback (macOS) or CUDA + OpenCL + CPU (Linux)
 #
-# This script builds and installs a single unified plugin that automatically detects
-# and uses the best available GPU backend at runtime.
+# This script builds and installs one plug-in with the backends found at build
+# time. The OFX host selects the backend used for each render.
 #
 # Usage:
 #   ./build_unified_macos.sh [options]
@@ -13,6 +13,7 @@
 #   --clean      Clean build directory before building
 #   --release    Build in release mode (default is release)
 #   --debug      Build in debug mode with symbols
+#   --no-install Build bundle only without installing to system OFX folder
 #   --help       Show this help message
 #
 ################################################################################
@@ -22,6 +23,7 @@ set -e  # Exit on error
 # Parse command line arguments
 CLEAN_BUILD=0
 BUILD_TYPE="Release"
+SKIP_INSTALL=0
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -35,6 +37,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --release)
             BUILD_TYPE="Release"
+            shift
+            ;;
+        --no-install)
+            SKIP_INSTALL=1
             shift
             ;;
         --help)
@@ -58,8 +64,8 @@ echo "================================"
 echo "Build Type: $BUILD_TYPE"
 echo "Platform: macOS (Universal Binary: arm64 + x86_64)"
 echo "GPU Backends:"
-echo "  - Metal (Apple GPUs) - Primary"
-echo "  - OpenCL (AMD/Intel/NVIDIA) - Fallback"
+echo "  - Metal (Apple GPUs) when enabled by the host"
+echo "  - OpenCL when found at build time and enabled by the host"
 echo "  - CPU - Always available"
 echo ""
 
@@ -74,16 +80,22 @@ mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 # Configure with CMake
-echo "Configuring CMake..."
+ENABLE_LOGGING="OFF"
+if [ "$BUILD_TYPE" = "Debug" ]; then
+    ENABLE_LOGGING="ON"
+fi
+echo "Configuring CMake (logging by default: $ENABLE_LOGGING)..."
 cmake .. \
     -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
     -DUSE_UNIFIED=ON \
+    -DENABLE_LOGGING_BY_DEFAULT=$ENABLE_LOGGING \
     -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
 # Build
 echo ""
 echo "Building plugin..."
-cmake --build . --config $BUILD_TYPE -j$(sysctl -n hw.ncpu)
+JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+cmake --build . --config $BUILD_TYPE -j"$JOBS"
 
 # Check if build was successful
 if [ $? -eq 0 ]; then
@@ -100,7 +112,7 @@ if [ $? -eq 0 ]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then
         ls -lh "$BUNDLE_PATH/Contents/MacOS/" 2>/dev/null || echo "  (Plugin files present)"
     elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-        ls -lh "$BUNDLE_PATH/Contents/Linux-x86_64/" 2>/dev/null || echo "  (Plugin files present)"
+        ls -lh "$BUNDLE_PATH/Contents/Linux-x86-64/" 2>/dev/null || echo "  (Plugin files present)"
     fi
     if [ -d "$BUNDLE_PATH/Contents/Resources" ]; then
         echo ""
@@ -108,12 +120,19 @@ if [ $? -eq 0 ]; then
         ls -lh "$BUNDLE_PATH/Contents/Resources/"
     fi
 
+    if [ $SKIP_INSTALL -eq 1 ]; then
+        echo ""
+        echo "Skipping system install (--no-install)."
+        echo "Done!"
+        exit 0
+    fi
+
     # Install plugin
     echo ""
     echo "Installing plugin..."
-    
+
     BUNDLE_NAME="FadedBalancerPro.ofx.bundle"
-    
+
     # Detect platform and set install directory
     if [[ "$OSTYPE" == "darwin"* ]]; then
         # macOS
@@ -122,14 +141,14 @@ if [ $? -eq 0 ]; then
     elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
         # Linux
         SYSTEM_PLUGIN_DIR="/usr/OFX/Plugins"
-        OFX_FILE="$BUNDLE_PATH/Contents/Linux-x86_64/FadedBalancerPro.ofx"
+        OFX_FILE="$BUNDLE_PATH/Contents/Linux-x86-64/FadedBalancerPro.ofx"
     else
         echo "❌ ERROR: Unsupported platform: $OSTYPE"
         exit 1
     fi
-    
+
     INSTALL_PATH="$SYSTEM_PLUGIN_DIR/$BUNDLE_NAME"
-    
+
     # Display plugin info
     if [ -f "$OFX_FILE" ]; then
         FILE_SIZE=$(du -h "$OFX_FILE" | cut -f1)
@@ -144,7 +163,7 @@ if [ $? -eq 0 ]; then
         echo "  Size: $FILE_SIZE"
         echo ""
     fi
-    
+
     # Install plugin (use osascript on macOS for GUI password prompt; sudo on Linux)
     echo "Installing plugin..."
     if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -165,7 +184,7 @@ if [ $? -eq 0 ]; then
         echo "Setting permissions..."
         sudo chmod -R 755 "$INSTALL_PATH"
     fi
-    
+
     echo ""
     echo "✅ SUCCESS! Plugin built and installed."
     echo ""
@@ -176,9 +195,9 @@ if [ $? -eq 0 ]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then
         ls -lh "$INSTALL_PATH/Contents/MacOS"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
     else
-        ls -lh "$INSTALL_PATH/Contents/Linux-x86_64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
+        ls -lh "$INSTALL_PATH/Contents/Linux-x86-64"/*.ofx 2>/dev/null || echo "  (Plugin files present)"
     fi
-    
+
     echo ""
     echo "Plugin ready to use in:"
     echo "  • DaVinci Resolve"

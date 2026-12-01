@@ -4,7 +4,7 @@
 
 #define MyAppName "FadedBalancer Pro"
 #ifndef MyAppVersion
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "1.9.0"
 #endif
 #define MyAppPublisher "fabiocolor"
 #define MyAppURL "https://github.com/fabiocolor/Faded-Balancer-OFX"
@@ -29,6 +29,7 @@ SolidCompression=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
 WizardStyle=modern
 InfoBeforeFile=InstallNote.txt
 UninstallDisplayIcon={app}\FadedBalancerPro.ofx.bundle\Contents\Win64\FadedBalancerPro.ofx
@@ -42,14 +43,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\..\build_unified\FadedBalancerPro.ofx.bundle\*"; DestDir: "{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Code]
-function InitializeSetup(): Boolean;
+procedure CurStepChanged(CurStep: TSetupStep);
 var
   BundlePath: string;
 begin
-  Result := True;
-
-  if WizardSilent then
+  if CurStep = ssInstall then
   begin
+    // Always remove any older bundle before unpacking so upgrades over v1.7/v1.8
+    // do not leave stale sidecar kernels or outdated metadata files behind.
     BundlePath := ExpandConstant('{commoncf}\OFX\Plugins\FadedBalancerPro.ofx.bundle');
     if DirExists(BundlePath) then
       DelTree(BundlePath, True, True, True);

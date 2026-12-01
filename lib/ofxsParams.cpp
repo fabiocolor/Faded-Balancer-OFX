@@ -502,7 +502,8 @@ namespace OFX {
   /** @brief set the number of digits printed after a decimal point in any gui */
   void BaseDoubleParamDescriptor::setDigits(int v)
   {
-    _paramProps.propSetInt(kOfxParamPropDigits, v);
+    // Display precision is advisory. Some restoration hosts omit this property.
+    _paramProps.propSetInt(kOfxParamPropDigits, v, 0, false);
   }
 
   ////////////////////////////////////////////////////////////////////////////////
@@ -896,7 +897,8 @@ namespace OFX {
   /** @brief if the string param is a file path, say that we are picking an existing file, defaults to true */
   void StringParamDescriptor::setFilePathExists(bool v)
   {
-    _paramProps.propSetInt(kOfxParamPropStringFilePathExists, int(v));
+    // Some hosts expose a plain path field without file-dialog hints.
+    _paramProps.propSetInt(kOfxParamPropStringFilePathExists, int(v), 0, false);
   }
 
   ////////////////////////////////////////////////////////////////////////////////
@@ -1814,7 +1816,8 @@ namespace OFX {
   /** @brief set the number of digits printed after a decimal point in any gui */
   void BaseDoubleParam::setDigits(int v)
   {
-    _paramProps.propSetInt(kOfxParamPropDigits, v);
+    // Display precision is advisory. Some restoration hosts omit this property.
+    _paramProps.propSetInt(kOfxParamPropDigits, v, 0, false);
   }
 
   /** @brief get the sensitivity of any gui slider */

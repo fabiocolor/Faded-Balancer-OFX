@@ -1,8 +1,13 @@
-# FadedBalancer Pro - Windows Unified Build and Install Script
+﻿# FadedBalancer Pro - Windows Unified Build and Install Script
 # Builds and installs a single plugin with CUDA + OpenCL + CPU support
 #
-# Usage: .\build_unified.ps1
+# Usage: .\build_unified.ps1 [-NoInstall] [-EnableLogging]
 #
+
+param(
+    [switch]$NoInstall,
+    [switch]$EnableLogging
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -15,9 +20,9 @@ Write-Host "FadedBalancer Pro - Unified Build (Windows)" -ForegroundColor Cyan
 Write-Host "============================================="
 Write-Host ""
 Write-Host "Building single plugin with multi-GPU support:" -ForegroundColor Yellow
-Write-Host "  1. CUDA (NVIDIA GPUs) - Primary"
-Write-Host "  2. OpenCL (AMD/Intel GPUs) - Fallback"
-Write-Host "  3. CPU - Final Fallback"
+Write-Host "  - CUDA when found at build time and enabled by the host"
+Write-Host "  - OpenCL when found at build time and enabled by the host"
+Write-Host "  - CPU when the host does not enable a compiled GPU backend"
 Write-Host ""
 
 # Check for cmake
@@ -57,10 +62,11 @@ if (Test-Path $BUILD_DIR) {
 New-Item -Path $BUILD_DIR -ItemType Directory | Out-Null
 
 # Configure
-Write-Host "Configuring with CMake..." -ForegroundColor Yellow
+$logFlag = if ($EnableLogging) { "ON" } else { "OFF" }
+Write-Host "Configuring with CMake (logging by default: $logFlag)..." -ForegroundColor Yellow
 Set-Location $BUILD_DIR
 try {
-    cmake .. -DUSE_UNIFIED=ON -A x64
+    cmake .. "-DUSE_UNIFIED=ON" "-DENABLE_LOGGING_BY_DEFAULT=$logFlag" -A x64
 }
 catch {
     Write-Error "CMake configuration failed."
@@ -104,11 +110,15 @@ if ($hasOpenCL) {
 Write-Host "  OK CPU fallback: ALWAYS AVAILABLE" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "The plugin will automatically detect and use the best available backend:" -ForegroundColor Yellow
-Write-Host "  1. CUDA (if NVIDIA GPU detected)"
-Write-Host "  2. OpenCL (if AMD/Intel GPU detected)"
-Write-Host "  3. CPU (fallback if no GPU available)"
+Write-Host "The OFX host selects a backend compiled into this bundle:" -ForegroundColor Yellow
+Write-Host "  - CUDA, OpenCL, or CPU"
 Write-Host ""
+
+if ($NoInstall) {
+    Write-Host "Skipping system install (-NoInstall)." -ForegroundColor Yellow
+    Write-Host "Bundle ready for packaging at: $BUNDLE_PATH" -ForegroundColor Green
+    exit 0
+}
 
 # Install plugin
 Write-Host "Installing plugin..." -ForegroundColor Cyan
