@@ -49,13 +49,19 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
   - Double `Export LUT` atomic overwrite to uppercase `.CUBE` inside Unicode folder (`AMIA 2026 Café/Linux Grade 1.CUBE`, `35,939` dot-decimal lines, `TITLE "Faded Balancer auto balance and reference match"`, mtime updated cleanly on second click, zero `libProResRAW.so` crash).
   - Project Save → Close → Reload (`LABTEST_FadedLinux_20261130`) + 48-frame Deliver Render Queue ProRes 422 HQ export (`Complete`, `11.04 s`, `ffprobe` confirmed `1920×1080` `48` frames).
 
-### Other OFX Hosts & Platforms Status (30 Nov 2026)
+### DaVinci Resolve Studio 21.1.1.10 — macOS 27.2.1, Apple M5 Pro (`JIMIN-M5PRO`, Metal)
+- **Production build:** Commit `0ab88b0` built locally (`./build_unified_macos.sh --clean --no-install`, Universal `x86_64` + `arm64`, Metal + OpenCL + CPU, `ENABLE_LOGGING_BY_DEFAULT:BOOL=OFF`, SHA-256 `43a870aa0e1e15d395033941d6b51472657305e946e647e6268dd5b2cf58c9bb`), `4/4` macOS CTest passed, `dlopen()` verified `com.fabiocolor.FadedBalancer` v1.9 with zero default log, and `./packaging/macos/create_combined_pkg.sh 1.9.0` produced `FadedBalancerPro-1.9.0-mac.pkg` (SHA-256 `1d4987554da383301b267b67a7737961ad96fd94c13a80516a49ac6d2ae0941a`).
+- **Live Resolve Metal verification (`704` `processImagesMetal` calls, `0` CPU fallbacks, `0` errors):**
+  - 4-clip timeline (*Ben*, *Obsession* Bujold, balanced control *Breathless* 1983 untouched with `Source already balanced.`, and odd-resolution `1921×1081` still in Unicode folder `AMIA 2026 Café`).
+  - Unicode `Match Whole Frame` (`AMIA 2026 Café/Ref Still 1.png` → `8/12 hue sectors matched`), double atomic `Export LUT` overwrite (`AMIA 2026 Café/macOS Grade 1.CUBE`, `35,939` dot-decimal lines), Project Save → Reload (`True`), and full 192-frame Deliver Render Queue ProRes 422 HQ export (`Complete`, `1.68 s`, decoded frames visually verified with zero stride artifacts).
+
+### Other OFX Hosts & Platforms Status (1 Dec 2026)
 
 | Host / Platform | Status | Notes |
 |---|---|---|
 | **DaVinci Resolve Studio (Windows CUDA + AMD OpenCL, `RESTORE5` & `RESTORE6`)** | **Verified (live recorded + production release assets built)** | Live CUDA walkthroughs (`resolve-windows-edgecases.mp4` + `resolve-windows-ux-stress.mp4`, `0` errors, `0` CPU fallbacks) PLUS production-ID `443ca11` bundle + Inno Setup 6.7.3 `.exe` (`ENABLE_LOGGING_BY_DEFAULT=OFF`, `5/5` CTest, `dumpbin` clean), verified on AMD-only `RESTORE6` (zero `cudart*.dll`, Unicode load, zero default log, AMD `Ellesmere` OpenCL 1.2 kernel compile pass). |
+| **DaVinci Resolve Studio (macOS Metal, `JIMIN-M5PRO`)** | **Verified (live Metal Deliver + Universal `.pkg` built)** | Apple M5 Pro, macOS 27.2.1, Resolve Studio `21.1.1.10`: `704` `processImagesMetal` calls, `0` CPU fallbacks, `0` errors across 4 clips (including odd `1921×1081` Unicode still), Unicode `Match Whole Frame`, double `.CUBE` overwrite, Save/Reload, Deliver ProRes 422 HQ (`1.68 s`), plus production Universal (`arm64`+`x86_64`) `.pkg` & bundle ZIPs built and verified. |
 | **DaVinci Resolve Studio (Linux, `JIMIND`)** | **Verified (live recorded, CPU fallback path)** | Live X11 session 3 recording (`resolve-linux.mp4`, `112.9 s`), `4/4` C++ tests, zero `St10filesystem` symbols, Unicode `Match Whole Frame`, double `.CUBE` overwrite (`35,939` lines), Save/Reload, and 48-frame Deliver export all passed on Resolve Studio `21.2.0.6`. Native Linux CUDA build awaits a Linux host with `nvcc` installed. |
-| **DaVinci Resolve Studio (macOS Metal, `JIMIN-M5PRO`)** | **Waiting for host online** | `JIMIN-M5PRO` (`100.94.28.99`) was offline on Tailscale & T3 Relay (`last seen 12h ago`) at 2026-12-01 05:06 UTC. Needs local universal (`arm64` + `x86_64`) build + CTest + live Resolve Metal smoke pass + `.pkg` build as soon as `JIMIN-M5PRO` is awake on Tailscale. |
 | **Nuke 17.0v3 (`RESTORE5`)** | **Skipped (unlicensed)** | Installed at `C:\Program Files\Nuke17.0v3\Nuke17.0.exe`, but both `--indie` and standard return `ENT_STATUS_RLM_LICENSE_NOPRODUCT` / no Foundry login token. Documented and skipped per policy. |
 | **Phoenix Finish (`RESTORE5`)** | **Installed, GUI/license not active in CLI** | `C:\Program Files\Phoenix\FW2026_1\phoenix_finish.exe` present; earlier 1.9 CLI DPX qualification recorded in `docs/VALIDATION.md`. |
 | **DIAMANT-Film DustBuster+ 15** | **Not installed on `RESTORE5`** | Earlier 1.9 shot-range & DPX pixel comparison (mean CIEDE2000 `0.86` vs Resolve) recorded in `docs/VALIDATION.md`. |
@@ -63,9 +69,8 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
 
 ---
 
-## 3. Remaining Open Items / Watchlist for AMIA 2026
+## 3. Remaining Open Items / Post-AMIA Watchlist
 
-1. **Native Linux CUDA build (`nvcc`):** `resolve-linux.mp4` verified the Linux Resolve Studio `21.2.0.6` UI, ABI, LUT export, Reference Match, Save/Reload, and Deliver on the `UX-05` CPU fallback path (`JIMIND` lacked `nvcc` / OpenCL headers). A final native Linux CUDA build + parity pass should be run locally once CUDA Toolkit is installed on a Linux build host.
-2. **macOS Universal local release build & Metal recording (`resolve-macos.mp4`):** Pending Fabio's return with `JIMIN-M5PRO` and Screen Recording / Accessibility permissions.
-3. **Nuke / Fusion / Baselight / Flame live 1.9.0 pass:** Re-run `nuke_ux_stress.py` (already staged) on a workstation with an active Nuke license when available.
-4. **Windows zero-copy GPU padded stride on hosts with `rowBytes > width * 16`:** Resolve CUDA handled `1921×1081` cleanly (packed float4), and CPU/bridge paths handle arbitrary `rowBytes`, but if any third-party CUDA host supplies padded GPU pitch on odd widths, adding explicit `rowFloats` parameters to `RunCUDAKernel` / OpenCL / Metal kernels is a worthwhile post-AMIA hardening item.
+1. **Native Linux CUDA build (`nvcc`):** `resolve-linux.mp4` verified Linux Resolve Studio `21.2.0.6` on the `UX-05` CPU fallback path (`JIMIND` lacked `nvcc` / OpenCL headers). For the Linux tarball release asset (`FadedBalancerPro-1.9.0-linux-x86_64.tar.gz`), compile on a Linux host with CUDA Toolkit (`nvcc`) + OpenCL headers installed, and confirm `ldd` has no `libcudart` and `nm -D -u` has zero `St10filesystem`.
+2. **Nuke / Fusion / Baselight / Flame live 1.9.0 pass:** Re-run `nuke_ux_stress.py` on a workstation with an active Nuke license when available.
+3. **Windows zero-copy GPU padded stride on hosts with `rowBytes > width * 16`:** Resolve CUDA and macOS Metal both handled `1921×1081` cleanly (packed float4), and CPU/bridge paths handle arbitrary `rowBytes`; adding explicit `rowFloats` parameters to GPU kernels for hypothetical padded third-party hosts is a good post-AMIA hardening item.
