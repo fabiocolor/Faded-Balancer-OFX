@@ -66,7 +66,7 @@ $logFlag = if ($EnableLogging) { "ON" } else { "OFF" }
 Write-Host "Configuring with CMake (logging by default: $logFlag)..." -ForegroundColor Yellow
 Set-Location $BUILD_DIR
 try {
-    cmake .. -DUSE_UNIFIED=ON -DENABLE_LOGGING_BY_DEFAULT=$logFlag -A x64
+    cmake .. "-DUSE_UNIFIED=ON" "-DENABLE_LOGGING_BY_DEFAULT=$logFlag" -A x64
 }
 catch {
     Write-Error "CMake configuration failed."
