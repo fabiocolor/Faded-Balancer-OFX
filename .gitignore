@@ -4,10 +4,12 @@
 
 # Build artifacts
 /build/
+/tmp/
 /build_macOS/
 /build_unified/
 /build_cuda/
 /build_opencl/
+/build_*/
 
 # Editor/IDE
 .vscode/
@@ -16,6 +18,8 @@
 .claude/
 .venv/
 *.bak
+*.sync-conflict-*
+/ofxTestLog.txt
 
 # Legacy/comparison files
 Faded-Balancer-*/

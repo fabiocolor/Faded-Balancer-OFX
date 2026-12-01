@@ -45,28 +45,17 @@
 
 ---
 
-### When should I use the `Output to Cineon Log` option?
+### When should I use `Diagnostic Log Preview`?
 
-> This is a diagnostic tool designed to help you balance channels safely. By converting the output to a Cineon-like log profile, it allows you to inspect the image for channel imbalances and potential clipping in the highlights or shadows before it happens. It is not intended as a final color space transform for delivery.
+> Use it temporarily to compress positive values into a convenient display range while inspecting channel relationships. It is a monotonic preview curve, not Cineon encoding, a color-space conversion, or a delivery transform. Disable it before final output.
+
+---
+
+### When should I use two-point recovery instead of channel replacement?
+
+> Use recovery when the faded record still contains useful texture but its black point or range no longer matches the healthier channels. Recovery preserves that surviving structure. Use replacement only when a channel is genuinely unusable, because replacement discards the target record and copies another one.
 >
-> Imagine a waveform monitor. A standard output might clip, losing detail in the brightest parts of the image. The Cineon Log output compresses the dynamic range, so you can see all the detail.
->
-> ```
->      Clipped Highlights (Standard View)         Preserved Highlights (Cineon Log View)
-> 1023 |--------------------^^^^^^^----|        1023 |--------------------------------|
->      |                   /           |             |                                |
->  768 |------------------/------------|         768 |--------------------/\----------|
->      |                 /             |             |                   /  \         |
->  512 |----------------/--------------|         512 |------------------/----\--------|
->      |                /              |             |                 /      \       |
->  256 |---------------/---------------|         256 |----------------/--------\------|
->      |              /                |             |               /          \     |
->    0 |-------------/-----------------|           0 |--------------/------------\---|
->
-> ```
-> In the "Clipped" example, the waveform hits the top and flattens, indicating lost detail. In the "Log" view, the entire waveform is visible, allowing for more precise adjustments.
->
-> **Best practice:** Use Cineon Log output temporarily during color balancing, then disable for final output.
+> In the OFX, choose **Recovery Target: Auto** or click **Analyze Current Frame** to have the plug-in inspect the current source pixels. It resolves to a visible target and fills editable endpoints only when one channel is uniquely imbalanced. See the [Channel Recovery guide](CHANNEL_RECOVERY.md) for details.
 
 ---
 
@@ -162,36 +151,24 @@
 
 ### How does the unified build choose a GPU backend?
 
-> The **unified plugin** (the only supported version) automatically selects the fastest available backend at runtime:
-> - **CUDA** (Windows/Linux with NVIDIA GPUs) - Highest performance on NVIDIA hardware
-> - **Metal** (macOS) - Optimized for Apple Silicon and AMD GPUs
-> - **OpenCL** (AMD/Intel/NVIDIA) - Broad cross-platform compatibility
-> - **CPU** (Always available fallback with full feature parity)
+> The OFX host chooses the render backend from those compiled into the unified plug-in. The OFX support layer dispatches the host-owned buffer and queue/stream to **CUDA**, **Metal**, or **OpenCL** when the corresponding render flag is enabled; otherwise it uses **CPU**. The plug-in does not benchmark devices or independently select the “fastest” GPU.
 >
 > **How to verify the active backend:**
 > Check the plugin log file (`FadedBalancerPro_Unified.log`) and look for:
-> - `[FadedBalancerUnified] Using CUDA backend` - CUDA is active
-> - `[FadedBalancerUnified] Using Metal backend` - Metal is active
-> - `[FadedBalancerUnified] Using OpenCL backend` - OpenCL is active
-> - `[FadedBalancerUnified] Using CPU backend` - CPU fallback is active
+> - `processImagesCUDA: Starting CUDA processing`
+> - `processImagesMetal: Starting Metal processing`
+> - `processImagesOpenCL: Starting OpenCL render`
+> - `multiThreadProcessImages: CPU fallback active`
 >
-> The log file contains detailed information about backend selection and GPU initialization.
->
-> **Note:** Deprecated standalone builds (CPU-only, Metal-only, CUDA-only, OpenCL-only) are no longer supported. All users should use the unified build for automatic GPU detection and optimal performance.
+> Deprecated standalone builds are no longer supported. See the [validation matrix](VALIDATION.md) for combinations exercised in an installed host.
 
 ---
 
 ### Can I use Faded Balancer Pro in applications other than DaVinci Resolve?
 
-> ✅ **Yes! Multi-platform support is a Pro feature.**
+> The plug-in is designed for multiple OFX hosts; verify the current release matrix below.
 >
-> Faded Balancer Pro works in any OFX-compatible host:
-> - ✅ DaVinci Resolve 18+ (Primary target, fully tested)
-> - ✅ Phoenix (Verified - plugin recognition working)
-> - ✅ Vegas Pro 23+ (Verified - plugin recognition working)
-> - ✅ Natron 2.3+
-> - ✅ Nuke 13+ (OFX support required)
-> - ✅ Other OFX hosts (varying compatibility)
+> Faded Balancer Pro targets OFX image-effect hosts including DaVinci Resolve, Phoenix, Vegas Pro, Natron, and Nuke. v1.7.0 has been exercised end-to-end in DaVinci Resolve Studio 20.3.3 on Apple Silicon Metal. The 1.9 working tree has been tested in DaVinci Resolve Studio 21 on Windows (CUDA) and in Natron 2.5 (CPU); see [Validation](VALIDATION.md) for what was run on each. Other hosts remain compatibility targets until they are repeated in the current release test matrix.
 >
 > **If the plugin fails to load in a specific host:**
 > 1. **Check the log file first** (`FadedBalancerPro_Unified.log`) - It will show exactly where loading fails
@@ -215,14 +192,15 @@
 >
 > | Feature | **Pro (OFX)** | Standard (DCTL) |
 > |---------|---------------|-----------------|
+> | **Current-frame analysis** | ✅ Detects a uniquely imbalanced channel from source pixels and derives recovery endpoints | ❌ Cannot inspect the frame outside per-pixel DCTL execution |
 > | **UI Slider Updates** | ✅ Sliders show preset values | ❌ Sliders don't move (DCTL limitation) |
 > | **Custom Presets** | ✅ Save/load as JSON | ❌ Built-in presets only |
-> | **Multi-Platform** | ✅ Resolve, Natron, Nuke, etc. | ❌ Resolve only |
-| **GPU Acceleration** | ✅ Unified build with CUDA/Metal/OpenCL/CPU (auto-detected) | Resolve's GPU pipeline |
-> | **Processing Quality** | Identical | Identical |
+> | **Multi-Platform** | OFX host targets; current validation is Resolve/Metal | Resolve only |
+> | **GPU Acceleration** | Unified build with host-selected CUDA/Metal/OpenCL/CPU | Resolve's GPU pipeline |
+> | **Manual processing** | DCTL v1.7 parity plus OFX analysis/reference extensions | Reference v1.7 implementation |
 > | **Built-in Presets** | Same 10 presets | Same 10 presets |
 >
-> **Choose Pro if:** You need custom presets, multi-platform support, or full UI transparency.
+> **Choose Pro if:** You want automatic image-aware channel diagnosis, custom presets, multi-platform support, or full UI transparency.
 >
 > **Choose Standard if:** You only use Resolve and want the simplest installation.
 
