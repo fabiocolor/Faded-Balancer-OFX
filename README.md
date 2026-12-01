@@ -15,7 +15,7 @@ A **film restoration plugin** for balancing RGB channels and correcting faded fi
 2. **Download** the plug-and-play package for your system:
    - **Mac:** `FadedBalancerPro-<version>-macos.zip` (contains `.pkg`)
    - **Windows:** `FadedBalancerPro-<version>-win64.zip` (contains `.exe`, prebuilt with CUDA + OpenCL + CPU)
-   - **Linux:** `FadedBalancerPro-<version>-linux-x86_64.tar.gz` (contains `install.sh` + prebuilt CUDA + OpenCL + CPU bundle)
+   - **Linux:** `FadedBalancerPro-<version>-linux-x86_64.tar.gz` (contains `install.sh`, `uninstall.sh`, and prebuilt Linux x86_64 bundle)
 3. **Install** by following:
    - **Mac:** [Install on macOS](docs/INSTALL_MACOS.md)
    - **Windows:** [Install on Windows](docs/INSTALL_WINDOWS.md)
@@ -44,7 +44,7 @@ Faded Balancer Pro corrects **chromogenic dye fading** in scanned film—the red
 
 The OFX provides the automatic workflow and these adjustments in its own panel. The Resolve DCTL provides the manual grading controls. Earlier OFX projects retain their saved parameter IDs. See the [quick start](docs/QUICK_START_TUTORIAL.md) and [host validation record](docs/VALIDATION.md).
 
-The Windows Resolve Studio test passed. Phoenix Finish rendered a saved match and still needs interactive panel verification. DustBuster+ 15.0.37 on Windows stores the balance and fitted reference in the project on each filter range. Use **Split on Cuts** and paste the grade into the selected range. [DustBuster+ instructions](docs/QUICK_START_TUTORIAL.md#dustbuster-15037-on-a-continuous-reel)
+DaVinci Resolve Studio live validation passed on Windows (CUDA + AMD OpenCL), macOS (Apple Silicon Universal Metal), and Linux (CPU fallback). Phoenix Finish rendered a saved match and still needs interactive panel verification. DustBuster+ 15.0.37 on Windows stores the balance and fitted reference in the project on each filter range. Use **Split on Cuts** and paste the grade into the selected range. [DustBuster+ instructions](docs/QUICK_START_TUTORIAL.md#dustbuster-15037-on-a-continuous-reel)
 
 ---
 
