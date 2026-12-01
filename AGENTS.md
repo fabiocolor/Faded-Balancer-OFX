@@ -2,7 +2,7 @@
 
 Environment context: read `00_INDEX/CORE_ENVIRONMENT_GUIDE.md` in the Obsidian vault (local path in ~/OBSIDIAN_AGENT_START.md).
 
-One unified OFX plug-in with a CPU fallback and host-selected GPU backends. This repo needs no GPU jobs; if it ever does, use CWC as described in `CWC.md`. Toolchain, supported hosts, build scripts and check commands are in `README.md` and `docs/`, not here.
+One unified OFX plug-in with a CPU fallback and host-selected GPU backends. Toolchain, supported hosts, build scripts and check commands are in `README.md` and `docs/`, not here.
 
 ## Layout
 - `src/FadedBalancerPro_Unified.cpp`: descriptors, parameters, presets, analyzer, CPU path and dispatch; the GPU kernels sit beside it in `src/`.
