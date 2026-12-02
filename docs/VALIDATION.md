@@ -4,6 +4,13 @@ Validation is recorded per host, version, operating system, and backend. A
 successful build or plug-in discovery is not a render pass. Each host result
 below required a non-identity output and a clean backend-completion marker.
 
+## v1.9.1 workshop fixes — source-level and offline, 2 December 2026
+
+Code-compatible only. **No host was run for 1.9.1.**
+- Checked on macOS (Apple Silicon, JIMIN-M5PRO): `test_density_solver`, `test_reference_match`, `test_reel_memory`, `test_save_cube` (4/4), `test_v170_pipeline.py`, `test_v180_pipeline.py`, and the CPU, Metal-host and OpenCL 1.2 syntax checks all pass. GPU kernels are unchanged from 1.9.0.
+- Offline solver replay on the workshop's `OBSESSION_TLR.mov` (ProRes 2048×1556, BT.709 limited range → full-range RGB): on title frames 1464 and 1488, the brightest band (title text) went from R−G −0.140 / −0.127 to −0.044 / −0.037. Frame 1392, which has no title, is unchanged.
+- Still open: a live Resolve pass on each backend, and the CUDA/OpenCL parity run (`test_gpu_backends`) on Windows.
+
 ## v1.9.0 release candidate — cross-platform Resolve, dark/skewed-tone solver fix, and packaging, 30 November 2026
 
 - **Solver fixes (`src/FadedBalancerDensitySolver.h`, `tests/test_density_solver.cpp`):**

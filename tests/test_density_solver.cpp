@@ -472,6 +472,49 @@ int main() {
            intensityToDensity(hr) - intensityToDensity(hg));
   }
 
+  // Superimposed white title over a pink-faded print (AMIA 2026 workshop,
+  // Obsession trailer frame 1464). The red record bottoms out at its stained
+  // base (never clearer than 0.105) while green reaches 0.088 on the title.
+  // The bright-end extension must not predict a neutral clearer in red than
+  // any pixel reaches, or the near-neutral title turns mint green. Ladder
+  // densities follow the frame's measured red/green/blue relationship.
+  {
+    const int n = 6;
+    double lad[n][3];
+    const double gs[n] = {0.25, 0.40, 0.55, 0.75, 1.00, 1.15};
+    for (int i = 0; i < n; ++i) {
+      lad[i][1] = gs[i];
+      lad[i][0] = 0.105 + 0.13 * (gs[i] - 0.088) + 1.6 * std::max(0.0, gs[i] - 0.85);
+      lad[i][2] = 0.02 + 0.92 * gs[i];
+    }
+    // Red minus green output density: positive = less red light (green-cyan).
+    auto titleRG = [&](const ToneBalance &t) {
+      MatchPixel p = applyToneBalance(&t, 0.105f, 0.088f, 0.105f);
+      return p.r - p.g;
+    };
+    const ToneBalance legacy = toneFromLadder(lad, n);
+    const double clearestTitle[3] = {0.105, 0.088, 0.105};
+    const ToneBalance fixedT = toneFromLadder(lad, n, clearestTitle);
+    expect(titleRG(legacy) > 0.03f, "title fixture reproduces the v1.9.0 green title",
+           titleRG(legacy));
+    expect(std::abs(titleRG(fixedT)) < 0.01f,
+           "white title over faded print stays neutral (red floor respected)",
+           titleRG(fixedT));
+    // Mid-tones keep the measured correction.
+    MatchPixel m0 = applyToneBalance(&legacy, float(lad[2][0]), float(lad[2][1]), float(lad[2][2]));
+    MatchPixel m1 = applyToneBalance(&fixedT, float(lad[2][0]), float(lad[2][1]), float(lad[2][2]));
+    expect(std::abs(m0.r - m1.r) < 0.01f && std::abs(m0.b - m1.b) < 0.01f,
+           "title fix leaves mid-tone correction unchanged", m1.r - m0.r);
+    // A frame whose red record does get clear somewhere (a bright red object)
+    // keeps the full extension.
+    const double clearestRed[3] = {0.02, 0.088, 0.09};
+    const ToneBalance redT = toneFromLadder(lad, n, clearestRed);
+    expect(std::abs(redT.white - legacy.white) < 1e-6f &&
+               std::abs(titleRG(redT) - titleRG(legacy)) < 1e-6f,
+           "clear red record keeps the night-shot highlight extension",
+           titleRG(redT) - titleRG(legacy));
+  }
+
   // Balanced portrait / coloured-wall midtone belly (neutral white sky & dark
   // coat, warm skin tones dominating the midtones, all three dye records
   // healthy): Auto Balance must fail closed rather than bowing midtones cyan.

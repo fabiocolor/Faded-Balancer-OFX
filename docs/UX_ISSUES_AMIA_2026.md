@@ -69,6 +69,16 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
 
 ---
 
+## 2b. Workshop Feedback (1 Dec 2026) — Fixed in 1.9.1
+
+Source: Surface screen recording `Screen Recording 2026-12-01 213732.mp4` (Part 2, Faded Balancer section 1:07–1:26) and its automatic captions.
+
+| ID | Severity | Area | Feedback (timestamp) | Fix | Verification |
+|---|---|---|---|---|---|
+| **WS-01** | High | Auto Balance highlights | Superimposed white titles tinted greenish on the *Obsession* trailer (1:16:36). | `toneFromLadder()` bright-end extension now stops at each record's clearest observed density (0.3% quantile), so the print's clearest point stays neutral. | Offline solver on `OBSESSION_TLR.mov` frames 1392/1464/1488: title band R−G −0.14 → −0.04, frame 1392 unchanged; `test_density_solver` fixture fails on 1.9.0 and passes on 1.9.1. |
+| **WS-02** | High | Reference match | Matching stretches values that are barely present in the scan (1:25:29). | Aligned hue calibration caps each sector's chroma gain by its median surviving source chroma (1.25×–3.3×). The status reports the sectors held back. | `test_reference_match` trace-red case: 3.3× → ≤1.9×, healthy blue sector keeps its gain; fails on 1.9.0. |
+| **WS-03** | Medium | Docs | Current Frame vs Auto (1:22:26), intentional tints lost (1:18:32), reel QC question (1:18:15), "decide shot/reel/reference first" (review notes). | `docs/WORKFLOWS.md` Workflow 7. | Doc review. |
+
 ## 3. Remaining Open Items / Post-AMIA Watchlist
 
 1. **Native Linux CUDA build (`nvcc`):** `resolve-linux.mp4` verified Linux Resolve Studio `21.2.0.6` on the `UX-05` CPU fallback path (the Ubuntu 24.04 workstation lacked `nvcc` / OpenCL headers). For the Linux tarball release asset (`FadedBalancerPro-1.9.0-linux-x86_64.tar.gz`), compile on a Linux host with CUDA Toolkit (`nvcc`) + OpenCL headers installed, and confirm `ldd` has no `libcudart` and `nm -D -u` has zero `St10filesystem`.

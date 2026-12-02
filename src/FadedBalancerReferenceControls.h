@@ -924,13 +924,18 @@ public:
         enabled->setValue(true);
         effect.endEditBlock();
         if (cal.valid) {
-          char buf[220];
+          char limited[96] = "";
+          if (cal.limitedSectors > 0)
+            std::snprintf(limited, sizeof limited,
+                          " %d held back: little colour survives to stretch.",
+                          cal.limitedSectors);
+          char buf[320];
           std::snprintf(buf, sizeof buf,
                         "%s active: %d/12 hue sectors matched "
-                        "(avg hue shift %.1f deg, chroma %.2fx). Adjust Whole-Frame Strength.",
+                        "(avg hue shift %.1f deg, chroma %.2fx).%s Adjust Whole-Frame Strength.",
                         cal.aligned ? "Aligned chart/frame calibration"
                                     : "Unaligned gamut guide",
-                        cal.matchedSectors, cal.meanRotDeg, cal.meanSat);
+                        cal.matchedSectors, cal.meanRotDeg, cal.meanSat, limited);
           status->setValue(buf);
         } else {
           status->setValue("Palette only. Too few shared hues to match individual colours. Check neutrals or lower Whole-Frame Strength.");

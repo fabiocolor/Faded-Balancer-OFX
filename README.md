@@ -1,6 +1,6 @@
 # Faded Balancer Pro
 
-[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)
+[![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)
 [![Licence](https://img.shields.io/badge/licence-MIT-green?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=flat-square)](#install)
 
@@ -67,7 +67,7 @@ with the RGB parade snapping into alignment.
 > **New in 1.9.** Optical-density Auto Balance with dark-shot highlight
 > protection and healthy-print guard, shared Reel Memory across shots,
 > whole-frame Reference Still matching, and direct 3D `.cube` LUT export.
-> [Release notes](docs/RELEASE_v1.9.0.md) · [What was tested](docs/VALIDATION.md)
+> [Release notes](docs/RELEASE_v1.9.1.md) · [What was tested](docs/VALIDATION.md)
 
 ## Install
 

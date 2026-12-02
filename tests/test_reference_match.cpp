@@ -388,6 +388,8 @@ int main() {
     const auto cal = fbmatch::solveReferenceHueCalibration(
         100, 100, fadedSrc, identity, 100, 100, refChart);
     assert(cal.valid && cal.matchedSectors >= 4);
+    // Healthy surviving colour is never held back.
+    assert(cal.limitedSectors == 0);
     const std::string encoded = fbmatch::formatHueCalibration(cal);
     ReferenceMatch rm{};
     rm.mix = 1.f;
@@ -433,5 +435,43 @@ int main() {
                                        darkNoise[1], darkNoise[2], darkNoise[0],
                                        darkNoise[1], darkNoise[2]);
     assert(std::abs(darkOut.b - darkNoise[2]) < 1e-4f);
+  }
+
+  // Aligned reference over a scan where only a trace of a hue survives
+  // (AMIA 2026 workshop: "if the original value is not there or is way too
+  // small ... it's gonna get stretched"). The same shot, aligned, with a vivid
+  // red reference: the faint red must not be stretched by the full 3.3x
+  // ceiling, while a sector with healthy surviving colour keeps its gain.
+  {
+    auto shade = [](int y) { return .35f + .55f * (float(y) / 99.f); };
+    auto traceSrc = [&](int x, int y, RGB &v) {
+      const float k = shade(y);
+      if (x < 50) v = {0.47f * k, 0.42f * k, 0.40f * k};  // trace of red
+      else v = {0.30f * k, 0.36f * k, 0.62f * k};         // healthy blue
+      return true;
+    };
+    auto vividRef = [&](int x, int y, RGB &v) {
+      const float k = shade(y);
+      if (x < 50) v = {0.78f * k, 0.22f * k, 0.20f * k};
+      else v = {0.22f * k, 0.32f * k, 0.80f * k};
+      return true;
+    };
+    const auto tc = fbmatch::solveReferenceHueCalibration(100, 100, traceSrc, identity,
+                                                          100, 100, vividRef);
+    // Only the faint red sector is held back; the healthy blue one is not.
+    assert(tc.valid && tc.aligned && tc.limitedSectors == 1);
+    RGB tr{0.47f * .6f, 0.42f * .6f, 0.40f * .6f};
+    const fbmatch::Key tk = fbmatch::targetKey(tr);
+    const float ang = std::atan2(tk.blue, tk.red);
+    int sector = int(std::floor((ang + 3.14159265f) * (12.0f / 6.28318531f)));
+    sector = ((sector % 12) + 12) % 12;
+    // Source red log chroma ~0.12: ceiling ~1.9x instead of 3.3x.
+    assert(tc.sat[sector] <= 1.90f);
+    // The healthy blue sector keeps its measured gain (~1.5x).
+    RGB tb{0.30f * .6f, 0.36f * .6f, 0.62f * .6f};
+    const fbmatch::Key bk = fbmatch::targetKey(tb);
+    int bs = int(std::floor((std::atan2(bk.blue, bk.red) + 3.14159265f) * (12.0f / 6.28318531f)));
+    bs = ((bs % 12) + 12) % 12;
+    assert(tc.sat[bs] > 1.40f);
   }
 }

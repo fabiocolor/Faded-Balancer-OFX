@@ -467,7 +467,17 @@ inline float toneNeutralAt(const ToneBalance &t, int k, float v) {
 // to green below g[0] predicts negative density and crushes sparse highlights
 // green; extend the bright end down toward specular white along the measured
 // positive dye slope so highlights stay neutral.
-inline ToneBalance toneFromLadder(const double ladder[][3], int n) {
+//
+// `clearest` (optional) is each record's clearest density in the analysed
+// frames (a low quantile). A faded record can bottom out above green's
+// clearest density (red that never gets clearer than its stained base). The
+// extension must not predict a neutral clearer than any pixel in the frame
+// reaches in that record, or the print's own near-white (titles, practicals,
+// skies) is pushed away from neutral. When the slope would overshoot, the
+// white knot moves to green's clearest density and takes the record's
+// clearest density there, so the clearest part of the print stays neutral.
+inline ToneBalance toneFromLadder(const double ladder[][3], int n,
+                                  const double *clearest = nullptr) {
   ToneBalance t = {1, 0.0f, 2.0f, 3.0f, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}};
   std::vector<double> g(n);
   std::vector<double> lr(n), lb(n);
@@ -486,7 +496,22 @@ inline ToneBalance toneFromLadder(const double ladder[][3], int n) {
     double bExt = std::max(0.0, lb[0] - sB * (g[0] - gExt));
     if (lr[0] < g[0]) rExt = std::min(rExt, gExt);
     if (lb[0] < g[0]) bExt = std::min(bExt, gExt);
-    g.insert(g.begin(), gExt);
+    double gKnot = gExt;
+    if (clearest && std::isfinite(clearest[0]) && std::isfinite(clearest[1]) &&
+        std::isfinite(clearest[2]) && clearest[1] < g[0] - 0.02) {
+      const double gW = std::max(gExt, clearest[1]);
+      const double u = (gW - gExt) / std::max(1e-6, g[0] - gExt);
+      const double rW = rExt + u * (lr[0] - rExt);
+      const double bW = bExt + u * (lb[0] - bExt);
+      const bool rOver = rW < clearest[0] - 0.005 && clearest[0] < lr[0];
+      const bool bOver = bW < clearest[2] - 0.005 && clearest[2] < lb[0];
+      if (rOver || bOver) {
+        gKnot = gW;
+        rExt = rOver ? clearest[0] : rW;
+        bExt = bOver ? clearest[2] : bW;
+      }
+    }
+    g.insert(g.begin(), gKnot);
     lr.insert(lr.begin(), rExt);
     lb.insert(lb.begin(), bExt);
   }
@@ -1314,7 +1339,19 @@ inline SolverResult solveOpticalDensity(std::vector<Sample> &samples,
   // Tone balance from the refined neutral ladder (built only after the grey
   // refinement, so the selection cannot lock onto its own curve).
   if (toneCurve) {
-    result.tone = toneFromLadder(ladder, kLadder);
+    // Clearest density each record reaches (0.3% quantile, so isolated
+    // dust or hot pixels cannot set it).
+    double clearest[3];
+    {
+      std::vector<float> ch;
+      ch.reserve(samples.size());
+      for (int c = 0; c < 3; ++c) {
+        ch.clear();
+        for (const auto &sp : samples) ch.push_back(c == 0 ? sp.dR : (c == 1 ? sp.dG : sp.dB));
+        clearest[c] = quantileOf(ch, 0.003);
+      }
+    }
+    result.tone = toneFromLadder(ladder, kLadder, samples.empty() ? nullptr : clearest);
     result.tone.limit = in.chromaLimit;
     if (result.oneColorScene)
       for (int j = 0; j < kToneCount; ++j)
