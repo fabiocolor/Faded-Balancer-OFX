@@ -626,6 +626,9 @@ struct HueCalibration {
   bool valid = false;
   bool aligned = false;
   int matchedSectors = 0;
+  // Sectors whose chroma gain was held back because little source colour
+  // survives there (stretching it would mostly amplify grain).
+  int limitedSectors = 0;
   float meanRotDeg = 0.0f;
   float meanSat = 1.0f;
   float rot[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -747,6 +750,7 @@ HueCalibration solveReferenceHueCalibration(int sw, int sh, ReadSrc readSource,
     struct PairedSector {
       std::vector<float> rot;
       std::vector<float> sat;
+      std::vector<float> srcChroma;
     };
     std::array<PairedSector, kSectors> paired;
     const int nx = std::min({sw, rw, 160}), ny = std::min({sh, rh, 160});
@@ -779,6 +783,7 @@ HueCalibration solveReferenceHueCalibration(int sw, int sh, ReadSrc readSource,
           if (std::abs(wrapAngleRad(aS - center)) <= 0.68f * kSectorStep) {
             paired[size_t(s)].rot.push_back(dA);
             paired[size_t(s)].sat.push_back(sc);
+            paired[size_t(s)].srcChroma.push_back(cS);
           }
         }
       }
@@ -792,7 +797,16 @@ HueCalibration solveReferenceHueCalibration(int sw, int sh, ReadSrc readSource,
       auto midS = p.sat.begin() + p.sat.size() / 2;
       std::nth_element(p.sat.begin(), midS, p.sat.end());
       const float dAng = std::clamp(*midR, -0.80f, 0.80f);
-      const float sc = std::clamp(*midS, 0.38f, 3.30f);
+      // Evidence-weighted stretch ceiling (AMIA 2026 workshop feedback):
+      // a chroma gain multiplies grain and dye noise as much as colour. Where
+      // the source keeps little chroma in this sector, a large gain mostly
+      // stretches noise, so the ceiling rises with the chroma that survives:
+      // 1.25x at the 0.05 pairing floor, the full 3.3x from ~0.25 upward.
+      auto midC = p.srcChroma.begin() + p.srcChroma.size() / 2;
+      std::nth_element(p.srcChroma.begin(), midC, p.srcChroma.end());
+      const float satCap = std::clamp(1.25f + 10.0f * (*midC - 0.05f), 1.25f, 3.30f);
+      const float sc = std::clamp(*midS, 0.38f, satCap);
+      if (*midS > satCap + 0.01f) out.limitedSectors++;
       matched[s] = true;
       rawRot[s] = dAng;
       rawSat[s] = sc;

@@ -1,6 +1,6 @@
 /*
  FadedBalancerCUDA.cu
- Faded Balancer PRO - CUDA Kernel (v1.9.0)
+ Faded Balancer PRO - CUDA Kernel (v1.9.1)
  Copyright (c) 2024 Fabio Color. All rights reserved.
 */
 
