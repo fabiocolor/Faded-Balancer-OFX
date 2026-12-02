@@ -1,37 +1,42 @@
 # Install on macOS
 
-## Option 1 (recommended): Installer ZIP
+[Home](../README.md) | [Install help](INSTALL_HELP.md) | [Troubleshooting](TROUBLESHOOTING.md)
 
-The macOS release bundle is a Universal binary (**Apple Silicon `arm64` + Intel `x86_64`**) prebuilt with **Metal + OpenCL + CPU** support.
+The macOS release is a Universal binary (**Apple Silicon `arm64` + Intel
+`x86_64`**) with **Metal + OpenCL + CPU** support.
+
+## Option 1 (recommended): Installer ZIP
 
 1. Download `FadedBalancerPro-<version>-macos.zip` from the latest release.
 2. Double-click the ZIP to extract it.
-3. Run the extracted installer `.pkg`.
+3. Open the `.pkg` installer.
 4. Restart DaVinci Resolve (or your OFX host).
 
-Note: because the installer is unsigned/not notarized, macOS may show a warning.
-If needed, see [Install help](INSTALL_HELP.md).
+Because the installer is unsigned, macOS may block it the first time. See
+[Install help](INSTALL_HELP.md) to allow it.
 
-## Option 2: Manual bundle ZIP
+## Option 2: Manual bundle install
 
 1. Download `FadedBalancerPro-ofx-bundle-macos.zip`.
-2. Extract it and copy `FadedBalancerPro.ofx.bundle` to:
-   `/Library/OFX/Plugins/`
-3. If macOS blocks the unsigned downloaded bundle, clear quarantine on the copied folder in Terminal:
+2. Extract it and copy `FadedBalancerPro.ofx.bundle` to `/Library/OFX/Plugins/`.
+3. Clear the quarantine flag if macOS blocks the bundle:
    ```bash
    xattr -dr com.apple.quarantine /Library/OFX/Plugins/FadedBalancerPro.ofx.bundle
    ```
 4. Restart your host.
 
-## Option 3: No admin rights (user-folder / workshop install)
+## Option 3: No admin rights
 
-On a managed Mac without administrator privileges:
-
-1. Extract `FadedBalancerPro-ofx-bundle-macos.zip` into a folder you own (for example `~/OFX/Plugins/` or `~/Library/OFX/Plugins/`).
-2. Clear quarantine if needed (`xattr -dr com.apple.quarantine ~/OFX/Plugins/FadedBalancerPro.ofx.bundle`).
-3. If using a custom folder outside `~/Library/OFX/Plugins/`, launch your host with `OFX_PLUGIN_PATH="$HOME/OFX/Plugins"` set in your environment.
+1. Extract `FadedBalancerPro-ofx-bundle-macos.zip` into a folder you own (for
+   example `~/Library/OFX/Plugins/` or `~/OFX/Plugins/`).
+2. Clear quarantine if needed:
+   ```bash
+   xattr -dr com.apple.quarantine ~/Library/OFX/Plugins/FadedBalancerPro.ofx.bundle
+   ```
+3. If using a custom folder outside `~/Library/OFX/Plugins/`, launch your host
+   with `OFX_PLUGIN_PATH="$HOME/OFX/Plugins"`.
 
 ## Uninstall
 
-Delete this folder (if manually installed), or run the installer uninstall option:
-`/Library/OFX/Plugins/FadedBalancerPro.ofx.bundle`
+Run the uninstall option in the `.pkg` installer, or delete
+`/Library/OFX/Plugins/FadedBalancerPro.ofx.bundle`.

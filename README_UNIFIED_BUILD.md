@@ -23,7 +23,7 @@ Compile-time availability is independent of host selection:
 - OpenCL is included when CMake finds OpenCL.
 - CPU is always included.
 
-The current validation status is recorded in [docs/VALIDATION.md](docs/VALIDATION.md). Do not interpret successful compilation as proof that a GPU backend has run in a host.
+The current validation status is recorded in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Build
 

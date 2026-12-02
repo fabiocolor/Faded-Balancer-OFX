@@ -71,7 +71,7 @@ Living tracker of user-experience, OFX-contract, packaging, and archival-footage
 
 ## 2b. Workshop Feedback (1 Dec 2026) — Fixed in 1.9.1
 
-Source: Surface screen recording `Screen Recording 2026-12-01 213732.mp4` (Part 2, Faded Balancer section 1:07–1:26) and its automatic captions.
+Source: AMIA 2026 workshop session (1 December 2026).
 
 | ID | Severity | Area | Feedback (timestamp) | Fix | Verification |
 |---|---|---|---|---|---|
