@@ -32,7 +32,7 @@ Add the `export OFX_PLUGIN_PATH=...` line to `~/.profile` or `~/.bashrc` and res
 
 ### Optional file picker dialog helper
 
-For the **Choose Still...** and **Export LUT** native file dialogs on Linux, install either `zenity` (GNOME/Ubuntu) or `kdialog` (KDE) if not already installed. Nuke and Natron also provide their own built-in folder browse buttons next to the path fields.
+For the **Choose Still...** and **Export LUT** native file dialogs on Linux, install either `zenity` (GNOME/Ubuntu) or `kdialog` (KDE) if not already installed. Nuke and Natron also provide their own built-in folder browse buttons next to the path fields. In DaVinci Resolve the dialog holds Resolve's main thread while it is open, so GNOME may show "resolve is not responding" after a few seconds. Click **Wait**, not **Force Quit**, and finish choosing the file; Resolve carries on as normal.
 
 ## Uninstall
 
