@@ -21,7 +21,7 @@ Every value Balance works out is written to a control on this page and stays edi
 |---|---|---|
 | Balance | `autoBalanceFrame` | Runs the analysis at the chosen scope and fills every value below. |
 | Analyse from | `analysisScope` | **Auto** (default): solves the shot (stopping at cuts) together with the reel at equal weight: the whole clip in hosts that give the plug-in the whole reel (Natron, Nuke), otherwise the shots already saved in the same Reel (Resolve). Also **Current frame**, **Shot**, **Whole reel/clip** (choice order unchanged). |
-| Reel | `reelName` | Name of the shared reel memory (default "Reel 1"). Shots with the same name are checked against each other. Use one name per print reel. |
+| Reel | `reelName` | Name of the shared reel memory (empty by default: reel sharing off). Shots with the same name are checked against each other. Use one name per print reel. |
 | Analysis Status | `analysisStatus` | Which level was used and why, the solver result, and the colour stretch limit. |
 | Neutral pick 1, Neutral pick 2 | `neutralHint`, `neutralPick2` | Optional source colours of something that should be grey, white or black. Picking re-runs Balance. Each pick bends the curve near its own brightness (Gaussian reach 0.3 D) so it lands exactly on neutral; one light and one dark pick work best. (0,0,0) = automatic. |
 | White / black point | `toneEndpoints` | Measured source green level of the shot's white and black (linear values). |
