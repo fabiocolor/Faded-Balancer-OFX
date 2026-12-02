@@ -9,14 +9,20 @@
 
 ---
 
+> **Note:** Faded Balancer Pro 1.9 uses automatic optical-density balancing
+> (**Auto Balance**). Built-in manual presets are kept internally for older
+> projects and the standard DCTL edition. For the 1.9 workflow, see the
+> [Quick Start Tutorial](QUICK_START_TUTORIAL.md).
+
 ## About Presets
 
-The presets included with Faded Balancer Pro are designed to be **non-destructive starting points**. When you select a preset from the dropdown, the correction values are applied internally using `setValue()` (not `setValueAtTime()`), which means:
+The built-in presets are non-destructive starting points for manual film
+fading correction:
 
-✅ No keyframes are created on your timeline
-✅ All parameter values remain visible in the UI
-✅ You can toggle between presets instantly
-✅ Switching to "Custom" preserves your manual adjustments
+- No keyframes are created on your timeline
+- All parameter values stay visible and editable in manual/DCTL mode
+- You can switch between presets without losing manual tweaks
+- Custom presets can be saved as JSON files
 
 This workflow allows you to:
 1.  Quickly test a corrective strategy

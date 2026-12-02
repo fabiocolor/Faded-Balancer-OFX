@@ -1,259 +1,85 @@
 # Troubleshooting
 
-[Home](../README.md) | [Quick Start](QUICK_START_TUTORIAL.md) | [FAQ](FAQ.md) | [Parameter Reference](PARAMETER_REFERENCE.md)
-
-Validating Windows CUDA or OpenCL? Use the [validation matrix](VALIDATION.md) so each run has an isolated log and comparable evidence.
+[Home](../README.md) | [Quick Start](QUICK_START_TUTORIAL.md) | [Parameter Reference](PARAMETER_REFERENCE.md) | [FAQ](FAQ.md)
 
 ---
 
-## My Mac blocks the downloaded plugin
+## macOS or Windows blocks the installer
 
-**Quick fix:** See [Install help](INSTALL_HELP.md) and [Install on macOS](INSTALL_MACOS.md).
-
----
-
-## Windows blocks the downloaded ZIP
-
-**Quick fix:** See [Install help](INSTALL_HELP.md) and [Install on Windows](INSTALL_WINDOWS.md).
-
----
-
-## 🔍 **IMPORTANT: Check Logs First!**
-
-**Before making any changes or reporting issues, always check the plugin log file first.** The log file contains detailed information about every step of plugin loading, initialization, and rendering, which will help identify the exact cause of any problem.
-
-### Finding the Log File
-
-Release builds disable logging by default for clean runtime performance. Set `OFX_PLUGIN_LOGFILE` before launching your host to capture a diagnostic log (development builds default to `%TEMP%\FadedBalancerPro_Unified.log` on Windows or `$TMPDIR/FadedBalancerPro_Unified.log` / `/tmp/FadedBalancerPro_Unified.log` on macOS/Linux):
-
-**Recommended: Set a fixed log file location**
-
-To ensure you can always find the log file, set the environment variable before launching your host application:
-
-**Windows (PowerShell):**
-```powershell
-[System.Environment]::SetEnvironmentVariable("OFX_PLUGIN_LOGFILE", "$env:USERPROFILE\FadedBalancerPro_Unified.log", "User")
-```
-
-**macOS/Linux (Bash):**
-```bash
-export OFX_PLUGIN_LOGFILE="$HOME/FadedBalancerPro_Unified.log"
-# Add to ~/.bashrc or ~/.zshrc to make it permanent
-```
-
-After setting the environment variable, restart your host application. The log file will be created at the specified location.
-
-### What to Look For in Logs
-
-The log file contains comprehensive information about:
-
-1. **Plugin Discovery** - `[FadedBalancerUnified] getPluginIDs()` - Shows if the plugin is being discovered
-2. **Plugin Loading** - `[FadedBalancerUnified] Factory::load()` - Shows host information and plugin initialization
-3. **Plugin Description** - `[FadedBalancerUnified] Factory::describe()` - Shows plugin capabilities being registered
-4. **Context Description** - `[FadedBalancerUnified] Factory::describeInContext()` - Shows parameter definitions
-5. **Instance Creation** - `[FadedBalancerUnified] Factory::createInstance()` - Shows plugin instance creation
-6. **Constructor** - `[FadedBalancerUnified] Constructor` - Shows clip and parameter fetching
-7. **Rendering** - `[FadedBalancerUnified] render:` - Shows render operations and backend dispatch
-8. **Errors** - `ERROR :` - Shows any errors with full context
-
-### Log File Format
-
-Each log entry includes:
-- **Timestamp** (HH:MM:SS format)
-- **Function/component name** (e.g., `[FadedBalancerUnified] Factory::load()`)
-- **Detailed information** (parameters, values, status)
-
-**Example log entries from actual Resolve session:**
-
-```
-[14:43:20] [FadedBalancerUnified] getPluginIDs() - Plugin discovery started
-[14:43:20] [FadedBalancerUnified] Plugin ID: com.fabiocolor.FadedBalancer
-[14:43:20] [FadedBalancerUnified] Version: 1.7
-[14:43:20] [FadedBalancerUnified] Factory::load() - Plugin loading started
-[14:43:20] [FadedBalancerUnified] Host Information:
-[14:43:20] [FadedBalancerUnified]   Host Name: DaVinciResolve
-[14:43:20] [FadedBalancerUnified]   Host Version: 19.1.4
-[14:43:20] [FadedBalancerUnified]   OFX API Version: 1.4
-[14:43:20] [FadedBalancerUnified]   Supports CUDA: Yes
-[14:43:23] [FadedBalancerUnified] render: CUDA enabled=1, stream=000001F98429C950
-[14:43:23] [FadedBalancerUnifiedProcessor] processImagesCUDA: Starting CUDA processing
-[14:43:23] [FadedBalancerUnified] render: ========== RENDER COMPLETED SUCCESSFULLY ==========
-```
-
-**Log file size:** Typically 100KB-2MB depending on usage (comprehensive logging enabled by default in development builds)
-
-### Disabling Logging
-
-If you want to disable logging (not recommended during development):
-- Set environment variable: `OFX_PLUGIN_DISABLE_LOG=1`
-
----
+The installers are unsigned. Follow [Install help](INSTALL_HELP.md) for the
+exact steps to allow them on macOS Gatekeeper or Windows SmartScreen.
 
 ## Plugin does not appear in the host
 
-**First step: Check the log file!** Look for:
-- `[FadedBalancerUnified] getPluginIDs()` - If this appears, the plugin is being discovered
-- `[FadedBalancerUnified] Factory::load()` - If this appears, the plugin is loading
-- `processImagesMetal`, `processImagesCUDA`, `processImagesOpenCL`, or `CPU fallback active` - Shows the path actually entered
-- Any `ERROR :` messages indicating what failed
+1. Confirm `FadedBalancerPro.ofx.bundle` is in the expected OFX folder:
+   - **macOS:** `/Library/OFX/Plugins/` (or `~/Library/OFX/Plugins/`)
+   - **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
+   - **Linux:** `/usr/OFX/Plugins/` (or `$OFX_PLUGIN_PATH`)
+2. Remove any old standalone variants (CPU-only, Metal-only, CUDA-only, or
+   OpenCL-only bundles from earlier versions).
+3. Restart your host application.
+4. In **DustBuster+ 15**, check **Configuration → General → OFX plugins** and,
+   if an allowlist is enabled, add `FadedBalancerPro` and
+   `com.fabiocolor.FadedBalancer` to `OFXPluginWhitelist.txt` (see
+   [Install on Windows](INSTALL_WINDOWS.md)).
 
-If the log file doesn't exist or shows errors:
+## Linux: "resolve is not responding" while choosing a file
 
-- Confirm the bundle is in the correct OFX folder
-- Restart the host application after installing
-- **Remove any deprecated standalone variants** (CPU-only, Metal-only, CUDA-only, OpenCL-only) to avoid conflicts
-- Ensure you're using the unified build: `FadedBalancerPro.ofx.bundle`
+When **Choose Still...** or **Export LUT** opens a `zenity` or `kdialog` file
+picker in DaVinci Resolve on Linux, GNOME may show a "resolve is not
+responding" prompt after a few seconds because the dialog blocks Resolve's main
+thread. Click **Wait** (not **Force Quit**) and pick your file—Resolve resumes
+normally once the dialog closes.
 
-### GPU backend not enabled by the host
+If no picker opens at all, install `zenity` (GNOME/Ubuntu) or `kdialog` (KDE),
+or paste the path directly into the text field.
 
-The build determines which backends exist in the bundle; the OFX host determines which compiled backend is used for a render. If the plug-in uses CPU instead of your GPU:
+## Running on CPU instead of GPU
 
-**For AMD GPUs (RX 500/580, RDNA/CDNA):**
-- Ensure AMD GPU drivers are installed with OpenCL support
-- Confirm the installed bundle was built with OpenCL and that the host enables OpenCL rendering
-- Verify the actual path in the log: `processImagesOpenCL: Starting OpenCL render`
+Your host selects the render backend from the ones compiled into the bundle
+(Metal on macOS; CUDA and OpenCL on Windows/Linux; CPU fallback everywhere):
 
-**For NVIDIA GPUs:**
-- Install CUDA Toolkit (v11.0 or higher)
-- Or rely on OpenCL fallback (if installed)
+- **NVIDIA:** make sure current NVIDIA drivers are installed (no CUDA Toolkit
+  is required for release builds—the CUDA runtime is statically linked).
+- **AMD / Intel:** make sure GPU drivers with OpenCL support are installed and
+  OpenCL processing is enabled in your host preferences.
+- **macOS:** Metal is used automatically on macOS 10.13+.
 
-**For Intel Arc/UHD GPUs:**
-- Install Intel Arc GPU drivers with OpenCL support
-- Check the log for `processImagesOpenCL: Starting OpenCL render`
+To confirm which backend actually ran, enable diagnostic logging below and look
+for `processImagesMetal`, `processImagesCUDA`, `processImagesOpenCL`, or
+`CPU fallback active`.
 
-Common paths:
-- macOS: `~/Library/OFX/Plugins/` or `/Library/OFX/Plugins/`
-- Windows: `C:\Program Files\Common Files\OFX\Plugins\`
-- Linux: `~/.local/share/OFX/Plugins/` or `/usr/OFX/Plugins/`
+## Enabling diagnostic logs
 
-## Confirming the render backend
+Release builds keep logging off by default. To record a log when diagnosing an
+issue, set `OFX_PLUGIN_LOGFILE` before launching your host:
 
-**First step: Check the log file!** Look for:
-- `processImagesCUDA: Starting CUDA processing` - CUDA path entered
-- `processImagesMetal: Starting Metal processing` - Metal path entered
-- `processImagesOpenCL: Starting OpenCL render` - OpenCL path entered
-- `multiThreadProcessImages: CPU fallback active` - CPU path entered
-- `[FadedBalancerUnified] Factory::describe()` - Check GPU support declarations
+**macOS / Linux:**
+```bash
+export OFX_PLUGIN_LOGFILE="$HOME/FadedBalancerPro.log"
+```
 
-The unified plug-in advertises the backends compiled into it. The host selects one for each render action; CPU is always available.
+**Windows (PowerShell):**
+```powershell
+[System.Environment]::SetEnvironmentVariable("OFX_PLUGIN_LOGFILE", "$env:USERPROFILE\FadedBalancerPro.log", "User")
+```
 
-**If GPU acceleration is not working:**
+Restart your host, reproduce the issue, then unset `OFX_PLUGIN_LOGFILE` when
+done. A healthy render log looks like:
 
-1. **Check the log file first** - Look for GPU initialization messages and any errors
-2. **Verify backend dispatch** - The log will show which processing function actually ran
+```text
+[14:43:20] [FadedBalancerUnified] Plugin ID: com.fabiocolor.FadedBalancer
+[14:43:20] [FadedBalancerUnified] Version: 1.9
+[14:43:20] [FadedBalancerUnified]   Host Name: DaVinciResolve
+[14:43:23] [FadedBalancerUnifiedProcessor] processImagesCUDA: Starting CUDA processing
+```
 
-3. **Verify you have the unified build** (not a deprecated standalone variant)
-4. **Check build-time dependencies:**
-   - CUDA: Install NVIDIA CUDA Toolkit 11.0+ before building
-   - OpenCL: Install GPU drivers and OpenCL SDK/runtime
-   - Metal: macOS SDK with Metal framework (automatic on macOS)
-5. **Check runtime requirements:**
-   - CUDA: NVIDIA drivers installed
-   - OpenCL: GPU drivers with OpenCL support
-   - Metal: macOS 10.13+ with Metal-capable GPU
+## Reporting a bug
 
-## Custom presets not showing
+Open an issue on
+[GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues) and
+include:
 
-**First step: Check the log file!** Look for:
-- `[TemplateManager] listCustomTemplates:` - Shows template enumeration
-- `[FadedBalancerUnified] describeInContext:` - Shows if templates were loaded during plugin description
-- Any `ERROR :` or exception messages related to template loading
-
-If you see errors about template enumeration:
-- The plugin will still load, but custom presets won't appear in the dropdown
-- Check file permissions on the Templates folder
-- Verify the Templates folder exists and is accessible
-
-**Then verify:**
-- Confirm the JSON file is in the correct Templates folder
-- Reload the plugin after adding or changing presets
-
-Template locations:
-- macOS: `~/Documents/FadedBalancerPro/Templates/`
-- Windows: `%USERPROFILE%\Documents\FadedBalancerPro\Templates\`
-- Linux: `~/Documents/FadedBalancerPro/Templates/`
-
-## Build issues
-
-- CMake not found: Install CMake 3.18+
-- CUDA not found: Ensure the CUDA Toolkit is installed and in PATH
-- OpenCL not found: Install the OpenCL SDK or GPU drivers
-
-## Performance is slower than expected
-
-**First step: Check the log file!** Look for:
-- `[FadedBalancerUnified] render:` - Check which GPU backend is being used
-- `multiThreadProcessImages: CPU fallback active` - If you see this, the host used CPU for that render
-- Render timing information in the log entries
-
-**Then verify:**
-- Confirm the GPU backend is active in logs (should show CUDA, Metal, or OpenCL, not CPU)
-- Reduce resolution or disable heavy mixing operations while grading
-- Use presets as a starting point and fine-tune gradually
-
----
-
-## Plugin fails to load in specific host (e.g., Natron)
-
-**CRITICAL: Check the log file first!** This is the most important step.
-
-The log file will show exactly where the loading process fails:
-
-1. **If you see `getPluginIDs()` but no `Factory::load()`:**
-   - Plugin discovery succeeded but loading failed
-   - Check for errors after `getPluginIDs()`
-
-2. **If you see `Factory::load()` but no `Factory::describe()`:**
-   - Plugin loading succeeded but description failed
-   - Check for errors after `Factory::load()`
-
-3. **If you see `Factory::describe()` but no `Factory::describeInContext()`:**
-   - Basic description succeeded but context description failed
-   - Often related to parameter definitions or template enumeration
-   - Look for template-related errors
-
-4. **If you see `Factory::createInstance()` but no `Constructor`:**
-   - Instance creation started but constructor failed
-   - Check for parameter fetching errors
-
-5. **If you see errors about template enumeration:**
-   - The plugin should still load (we've added error handling)
-   - Custom presets won't be available, but the plugin will work
-
-**Common issues found in logs:**
-- File system access errors (template enumeration)
-- Missing parameters
-- GPU initialization failures
-- Host compatibility issues
-
-**Before reporting an issue, always include:**
-- The complete log file (or relevant sections)
-- The exact error messages from the log
-- Host application and version
-- OS and GPU details
-
----
-
-## Support
-
-**Before opening a GitHub issue, please:**
-
-1. ✅ **Check the log file first** - This will show the exact cause of most issues
-2. ✅ **Search existing issues** - Your problem may already be reported
-3. ✅ **Gather information** from the log file:
-   - Host information (name, version, OFX API version)
-   - Plugin loading sequence (which functions succeeded/failed)
-   - Any ERROR messages with full context
-   - GPU backend selection information
-
-**When opening an issue, include:**
-- **Complete log file** (or relevant sections showing the error)
-- Host application and version (from log file)
-- OS and GPU details
+- OS, GPU, and host application version
 - Steps to reproduce
-- Expected vs. actual behavior
-- Any relevant log output (especially ERROR messages)
-
-**Log file location reminder:**
-- Default: `FadedBalancerPro_Unified.log` (in the directory where the host was launched)
-- Custom: Set via `OFX_PLUGIN_LOGFILE` environment variable
+- The diagnostic log (if applicable)

@@ -4,13 +4,13 @@ Validation is recorded per host, version, operating system, and backend. A
 successful build or plug-in discovery is not a render pass. Each host result
 below required a non-identity output and a clean backend-completion marker.
 
-## v1.9.1 workshop fixes — offline checks and Linux and Windows Resolve, 2 December 2026
+## v1.9.1 — offline checks and Linux and Windows Resolve, 2 December 2026
 
 Offline checks and live host runs are listed separately below.
-- Checked on macOS (Apple Silicon, JIMIN-M5PRO): `test_density_solver`, `test_reference_match`, `test_reel_memory`, `test_save_cube` (4/4), `test_v170_pipeline.py`, `test_v180_pipeline.py`, and the CPU, Metal-host and OpenCL 1.2 syntax checks all pass. GPU kernels are unchanged from 1.9.0.
-- Offline solver replay on the workshop's `OBSESSION_TLR.mov` (ProRes 2048×1556, BT.709 limited range → full-range RGB): on title frames 1464 and 1488, the brightest band (title text) went from R−G −0.140 / −0.127 to −0.044 / −0.037. Frame 1392, which has no title, is unchanged.
+- Checked on macOS (Apple Silicon M5 Pro): `test_density_solver`, `test_reference_match`, `test_reel_memory`, `test_save_cube` (4/4), `test_v170_pipeline.py`, `test_v180_pipeline.py`, and the CPU, Metal-host and OpenCL 1.2 syntax checks all pass. GPU kernels are unchanged from 1.9.0.
+- Offline solver replay on `OBSESSION_TLR.mov` (ProRes 2048×1556, BT.709 limited range → full-range RGB): on title frames 1464 and 1488, the brightest band (title text) went from R−G −0.140 / −0.127 to −0.044 / −0.037. Frame 1392, which has no title, is unchanged.
 - Metal kernel, run directly (not in a host): the embedded `kernelSourceMetal` compiled with fast math on an Apple M5 Pro and was fed the 1.9.1 Auto Balance solve for *Obsession* frames 1392, 1464 and 1488. It matches the CPU balance stage to within 1.8e-7 (max abs). On the GPU output the title band's R−G is −0.044 / −0.037, the same as the CPU result.
-- **Linux, DaVinci Resolve Studio 21.2.0.6, native CUDA (host-tested, 2 December 2026):** Ubuntu on JIMIND, NVIDIA RTX 3090. Built `ccc0be0` natively with CUDA 13.4.92 and OpenCL, Release, default logging off (`FadedBalancerPro.ofx` SHA-256 `b55b3cc7242a99c893a3e9d016982c640c4e0105f5e4206a5e48212fcb206b9b`; test tarball `fced94a7896d575bdb59ea48958dc57f3ae7a943dd12a748e16806ca38815175`, not a release asset).
+- **Linux, DaVinci Resolve Studio 21.2.0.6, native CUDA (host-tested, 2 December 2026):** Ubuntu 24.04 workstation, NVIDIA RTX 3090. Built `ccc0be0` natively with CUDA 13.4.92 and OpenCL, Release, default logging off (`FadedBalancerPro.ofx` SHA-256 `b55b3cc7242a99c893a3e9d016982c640c4e0105f5e4206a5e48212fcb206b9b`).
   - CTest 5/5, including `gpu_backends`: CUDA sm_86 and OpenCL both match the CPU. `nm -D -u` shows no `St10filesystem` symbols, and `libcudart` is not linked dynamically.
   - Installed with the tarball's `install.sh`; About shows v1.9.1. 503/503 renders went through `processImagesCUDA`, with 0 CPU fallbacks, 0 errors and no crash.
   - *Obsession* title, trailer frames 1464/1488: the delivered title reads about RGB (0.81, 0.82, 0.83), R−G −0.009 / −0.012. 1.9.0 gave about −0.14.
@@ -21,7 +21,7 @@ Offline checks and live host runs are listed separately below.
   - Save → close → reload kept every setting. Deliver rendered 374 frames of 1920×1080 ProRes 422 HQ, checked with ffprobe.
   - Not host-tested on Linux: OpenCL (unit test only, because Resolve chose CUDA), the CPU fallback, and Pick in viewer (no OpenGL in that build).
   - Known issue: while the zenity file dialog is open, GNOME may say Resolve is not responding; clicking Wait is safe. See [INSTALL_LINUX.md](INSTALL_LINUX.md).
-- **Windows, DaVinci Resolve Studio 21.1.2.10, CUDA (host-tested, 2 December 2026):** Windows 11 on RESTORE5, RTX 4500 Ada, driver 597.16. Built `ccc0be0` with MSVC and CUDA 13.1.115, Release, default logging off (`FadedBalancerPro.ofx` SHA-256 `eccab1dd7c2621d654081343d3530d68df41e023dbde94831a21b5cb4ba3e62a`; test installer `FadedBalancerPro-1.9.1-win64.exe` `497d28bd834278744aa15509ef48ce297241c52c7027c419d59ca8823a3cadb0`, not a release asset).
+- **Windows, DaVinci Resolve Studio 21.1.2.10, CUDA (host-tested, 2 December 2026):** Windows 11 workstation, NVIDIA RTX 4500 Ada, driver 597.16. Built `ccc0be0` with MSVC and CUDA 13.1.115, Release, default logging off (`FadedBalancerPro.ofx` SHA-256 `eccab1dd7c2621d654081343d3530d68df41e023dbde94831a21b5cb4ba3e62a`; installer `FadedBalancerPro-1.9.1-win64.exe` `497d28bd834278744aa15509ef48ce297241c52c7027c419d59ca8823a3cadb0`).
   - CTest 5/5. `gpu_backends` shows CUDA and OpenCL match the CPU reference.
   - The plug-in links no CUDA runtime DLLs and loads `OpenCL.dll` only on demand. The silent install exited 0.
   - About shows v1.9.1. 847 renders went through CUDA, with 0 CPU fallbacks and 0 errors.
@@ -29,8 +29,8 @@ Offline checks and live host runs are listed separately below.
   - Reel memory used the shot plus the reel across 4 shots. Match One Colour auto-detected Skin: light.
   - Match Whole Frame showed the new "held back" status (11/12 matched, 2 held back). Export LUT overwrote the same file twice with identical, dot-decimal output.
   - Save → close → reload kept all 9 node states byte-identical. Deliver rendered 691 frames of 2048×1556 ProRes 4444, all on CUDA.
-  - Not host-tested: Resolve on OpenCL. RESTORE6 (RX 580) was not run because its Resolve licence is unverified.
-- Not host-tested for 1.9.1: Resolve on macOS (only the direct Metal kernel check above), Resolve on OpenCL, Nuke (no licence), Natron, Baselight and Flame.
+  - Not host-tested on Windows 1.9.1: Resolve on OpenCL (AMD Radeon RX 580 workstation was not run for 1.9.1; OpenCL kernel is unchanged from 1.9.0 and verified via `gpu_backends`).
+- Not host-tested for 1.9.1: Resolve on macOS (direct Metal kernel check passed; Metal kernel unchanged from 1.9.0), Resolve on OpenCL, Nuke, Natron, Baselight and Flame.
 
 ## v1.9.0 release candidate — cross-platform Resolve, dark/skewed-tone solver fix, and packaging, 30 November 2026
 
