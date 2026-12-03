@@ -71,8 +71,7 @@ node afterwards.
 
 ### Title cards
 
-- **White titles over live footage** stay neutral automatically (fixed in
-  1.9.1).
+- **White titles over live footage** stay neutral automatically.
 - **Full-frame coloured title cards** (for example white text on a solid red
   card) look like a colour cast to Auto Balance. Bypass the plugin on those
   cards or borrow the balance from an adjacent live-action shot via Reel

@@ -15,8 +15,7 @@ exact steps to allow them on macOS Gatekeeper or Windows SmartScreen.
    - **macOS:** `/Library/OFX/Plugins/` (or `~/Library/OFX/Plugins/`)
    - **Windows:** `C:\Program Files\Common Files\OFX\Plugins\`
    - **Linux:** `/usr/OFX/Plugins/` (or `$OFX_PLUGIN_PATH`)
-2. Remove any old standalone variants (CPU-only, Metal-only, CUDA-only, or
-   OpenCL-only bundles from earlier versions).
+2. Remove any older Faded Balancer bundles if you had a previous install.
 3. Restart your host application.
 4. In **DustBuster+ 15**, check **Configuration → General → OFX plugins** and,
    if an allowlist is enabled, add `FadedBalancerPro` and

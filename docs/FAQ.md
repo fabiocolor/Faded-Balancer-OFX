@@ -12,17 +12,17 @@ how to open them on macOS and Windows.
 
 ### Why did Auto Balance leave my clip untouched?
 
-Auto Balance looks for chromogenic dye fading and skips footage that is already
+Auto Balance looks for film dye fading and skips footage that is already
 balanced, monochrome, or lacks enough neutral evidence on the parked frame. Try
 another representative frame, or use **Pick Neutral** or **Match a Reference
 Still** if you want to force a correction.
 
 ### What happens to white titles and coloured title cards?
 
-White titles over live-action footage stay white automatically (fixed in 1.9.1).
-Full-frame coloured title cards (such as white text on a solid red card) look
-like a colour cast to Auto Balance, so bypass the plugin on those cards or let
-them inherit the balance from nearby live-action shots via **Reel** memory.
+White titles over live-action footage stay neutral automatically. Full-frame
+coloured title cards (such as white text on a solid red card) look like a colour
+cast to Auto Balance, so bypass the plugin on those cards or let them inherit
+the balance from nearby live-action shots via **Reel** memory.
 
 ### What about intentionally tinted scenes?
 
@@ -34,9 +34,8 @@ grading node.
 ### What does "held back" mean in Reference Status?
 
 When a hue barely survives in the faded scan, stretching it to match a
-reference still mostly amplifies grain. From 1.9.1, **Match Whole Frame** caps
-the chroma boost on those weak hues and reports how many sectors were held
-back.
+reference still mostly amplifies grain. **Match Whole Frame** caps the chroma
+boost on those weak hues and reports how many sectors were held back.
 
 ### How does Shared Reel Memory work?
 
@@ -48,8 +47,8 @@ reel; grades already applied to shots stay intact.
 
 ### Can I export a `.cube` LUT?
 
-Yes. Press **Export LUT** under **Export LUT** to save the active Auto Balance
-and Reference Match as a 33×33×33 `.cube` file.
+Yes. Click **Export LUT** to save the active Auto Balance and Reference Match
+as a 33×33×33 `.cube` file.
 
 ### Which GPU backends are supported?
 
