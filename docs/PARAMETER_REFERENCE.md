@@ -74,18 +74,12 @@ Reel memory is stored locally per user:
 Shown in DIAMANT-Film DustBuster+ 15 so solved grades persist in project files:
 **Shot Balance (Ctrl+V to save)** (`dustShotBalance`), **Copy Balance**,
 **Shot Match (Ctrl+V to save)** (`dustShotMatch`), and **Copy Reference Match**.
-See the [DustBuster+ steps](QUICK_START_TUTORIAL.md#dustbuster-15037-on-a-continuous-reel).
+See the [DustBuster+ steps](QUICK_START_TUTORIAL.md#dustbuster-on-a-continuous-reel).
 
 ---
 
 ## Compatibility with older projects
 
-Parameters from v1.6–v1.8 (built-in manual presets, Fade Correction,
-two-point channel recovery, per-channel LGGO, channel mixing/replacement, and
-legacy optical-density controls) remain defined internally with their original
-IDs, but are hidden in the 1.9 UI. Existing projects saved with earlier
-versions continue to open and render identically.
-
-Implementation files: `src/FadedBalancerPro_Unified.cpp` (parameters, solver,
-CPU/Metal host), `src/FadedBalancerCUDA.cu`, `src/FadedBalancerOpenCL.cl`, and
-`src/FadedBalancerMetal_Kernel.h`.
+Manual grading controls from earlier versions remain defined internally with
+their original IDs, so existing projects continue to open and render
+identically.

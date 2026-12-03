@@ -88,7 +88,7 @@ Colours** are turned off.
 
 ---
 
-## DustBuster+ 15.0.37 on a continuous reel
+## DustBuster+ on a continuous reel
 
 DustBuster+ only saves parameter values entered directly by the operator, so
 Faded Balancer Pro includes a **Copy / Paste Grade** section on that host:

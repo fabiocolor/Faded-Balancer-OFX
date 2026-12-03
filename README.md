@@ -4,87 +4,74 @@
 [![Licence](https://img.shields.io/badge/licence-MIT-green?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=flat-square)](#install)
 
-Free, open-source OFX plugin for correcting chromogenic dye fading in scanned
-colour film. Works in DaVinci Resolve, Nuke, Natron and other OFX hosts.
+Free, open-source OFX plugin for restoring faded colour film scans, for DaVinci
+Resolve, Nuke, Natron and other OFX hosts. Built for archives, educators and
+small restoration projects.
 
-![Faded Balancer Pro 1.9 in DaVinci Resolve](assets/documentation/demo-1.9.gif)
+![Faded Balancer Pro 1.9.1](assets/documentation/demo-1.9.1.gif)
 
-[Full-quality MP4 (1080p, 29 s)](assets/documentation/demo-1.9.mp4)
+[Full-quality MP4 (1080p, 24 s)](assets/documentation/demo-1.9.1.mp4)
 
 Colour film from the 1950s–1980s often loses its cyan (and sometimes yellow)
 dye over time, leaving a pink or crimson cast. Faded Balancer Pro measures that
-dye loss directly in optical density, brings blacks, midtones and highlights
-back to neutral, and leaves already-balanced prints alone. From there you can
-anchor a grey with a neutral pick, refine a single material like skin or
-foliage, match a surviving colour still, and export a 3D `.cube` LUT.
+dye loss in optical density, pulls blacks, midtones and highlights back to
+neutral, and leaves already-balanced prints alone.
 
-Runs on the GPU (Apple Metal, NVIDIA CUDA, and OpenCL) with a CPU fallback.
-Every backend shares the same math, so renders match across systems.
+Runs on the GPU (Apple Metal, NVIDIA CUDA, and OpenCL for AMD, Intel and
+NVIDIA) with a CPU fallback. Every backend produces the same result, so renders
+match across machines.
 
-## Features
+## What's in it
 
-- **Auto Balance:** park on a representative frame and press **Auto Balance**.
-  Ignores letterbox bars and clipped overscan edges, handles one- and
-  two-channel fades, keeps white titles and night highlights clean, and skips
-  prints that are already balanced.
-- **Pick Neutral:** place **Neutral Position** over a known grey and press
+One plugin handles the whole pass:
+
+- **Auto Balance:** park on a representative frame and click **Auto Balance**.
+  Handles one- and two-channel dye fades, keeps white titles and night
+  highlights clean, and skips prints that are already balanced.
+- **Pick Neutral:** place **Neutral Position** over a known grey and click
   **Pick Neutral** to anchor the balance.
-- **Shared Reel Memory:** give shots from the same reel a shared **Reel** name
-  so measurements pool across the reel for consistent shot-to-shot balance,
-  while protecting outlier shots (firelight, monochrome inserts).
-- **Match One Colour:** target a preset (skin tones, foliage, sky) or a custom
-  colour, inspect affected pixels with **Show Affected Colours**, and dial
+- **Shared Reel Memory:** give shots from the same print a shared **Reel** name
+  so measurements pool across the reel for steady shot-to-shot balance, while
+  protecting outlier shots like firelight or monochrome inserts.
+- **Match One Colour:** refine a single material (skin tones, foliage, sky or a
+  custom target), preview the mask with **Show Affected Colours**, and dial
   **Match Strength**.
-- **Match a Reference Still:** load a PNG or JPEG reference (or connect the
-  **Reference** input pin) and press **Match Whole Frame** to align colour to a
-  surviving copy without over-stretching faded grain.
+- **Match a Reference Still:** load a PNG or JPEG still (a surviving restoration
+  frame or a ColorChecker gamut guide, or connect the **Reference** input pin)
+  and click **Match Whole Frame**.
 - **Export LUT:** save the active balance and reference match as a 33×33×33
   `.cube` file.
 - **Before / After:** split-screen wipe directly in the viewer.
 
-## Examples
+## Before / After
 
 Archival film scans balanced in DaVinci Resolve Studio with one click of
 **Auto Balance**.
 
-**Before / After split wipes.** Night exterior with red siren, bright magenta
-1976 print, and heavy red-faded letterboxed 4:3 print.
-
 ![Before and after split wipes across three faded film scans](assets/documentation/before-after-wipes.jpg)
-
-**One-click Auto Balance (Windows CUDA).** Full-frame faded scans balanced live
-with the RGB parade snapping into alignment.
-
-![One-click Auto Balance in DaVinci Resolve on Windows CUDA](assets/documentation/auto-balance-cuda.gif)
-
-[Full-quality MP4 (1080p, 13 s)](assets/documentation/auto-balance-cuda.mp4)
-
-> **v1.9.1** keeps white titles over faded footage neutral and prevents
-> reference matching from amplifying grain on near-empty colour channels.
-> [Release notes](docs/RELEASE_v1.9.1.md) · [Validation](docs/VALIDATION.md)
 
 ## Install
 
-The installers are unsigned, so your OS may show a security warning the first
-time. Full steps, no-admin installs, and uninstall instructions are in
-[macOS](docs/INSTALL_MACOS.md), [Windows](docs/INSTALL_WINDOWS.md) and
-[Linux](docs/INSTALL_LINUX.md).
+The installers are unsigned. I don't pay for an Apple Developer ID or a Windows
+code-signing certificate, so the first time you'll get a warning. Full steps,
+manual installs and uninstalling are in [macOS](docs/INSTALL_MACOS.md),
+[Windows](docs/INSTALL_WINDOWS.md) and [Linux](docs/INSTALL_LINUX.md).
 
 **macOS.** Download `FadedBalancerPro-<version>-macos.zip` from the
 [releases page](https://github.com/fabiocolor/Faded-Balancer-OFX/releases),
-unzip it, and open the `.pkg`. If macOS blocks it:
+unzip it and open the `.pkg`. macOS will block it the first time:
 
-- macOS 15+: System Settings → Privacy & Security → **Open Anyway**.
+- macOS 15 and later: System Settings → Privacy & Security → **Open Anyway**.
 - macOS 14 and earlier: right-click the `.pkg` → **Open** → **Open**.
 
-Or clear quarantine in Terminal:
+Or clear the quarantine flag in Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Downloads/FadedBalancerPro-<version>-mac.pkg
 ```
 
-**Windows.** Download `FadedBalancerPro-<version>-win64.zip`, extract it, and
-run the `.exe`. If SmartScreen appears, click **More info** → **Run anyway**.
+**Windows.** Download `FadedBalancerPro-<version>-win64.zip`, extract it and
+run the `.exe`. When SmartScreen appears, click **More info** → **Run anyway**.
 Without administrator rights, use the manual bundle ZIP with `OFX_PLUGIN_PATH`
 (see [docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)).
 
@@ -100,9 +87,9 @@ For a user-only install without `sudo`, set
 `OFX_INSTALL_DIR="$HOME/.local/share/OFX/Plugins"` and launch your host with
 `OFX_PLUGIN_PATH="$OFX_INSTALL_DIR"`.
 
-Restart your host after installing. Standard OFX plugin folders:
+Restart your host afterwards. The plugin goes in the standard OFX folder:
 `/Library/OFX/Plugins` (macOS), `C:\Program Files\Common Files\OFX\Plugins`
-(Windows), `/usr/OFX/Plugins` (Linux).
+(Windows) or `/usr/OFX/Plugins` (Linux).
 
 ## Quick start
 
@@ -110,17 +97,17 @@ Restart your host after installing. Standard OFX plugin folders:
    - **DaVinci Resolve:** drag it onto a node on the Color page, or add it in
      Fusion or Edit.
    - **Nuke / Natron:** Tab → "Faded Balancer Pro".
-2. Park on a representative frame and press **Auto Balance**.
+2. Park on a representative frame and click **Auto Balance**.
 3. Check the result with **Before / After** and dial **Balance Strength** if
    needed.
-4. If a known grey still carries a cast, place **Neutral Position** over it and
-   press **Pick Neutral**.
+4. If a known grey still carries a tint, place **Neutral Position** over it and
+   click **Pick Neutral**.
 5. Optionally refine one material under **Match One Colour**, match a colour
-   still under **Match a Reference Still**, or export a `.cube` under **Export
+   still under **Match a Reference Still**, or save a `.cube` under **Export
    LUT**. Turn off **Before / After** and **Show Affected Colours** before
    rendering.
 
-![Faded Balancer Pro 1.9 in DaVinci Resolve Studio](assets/documentation/resolve-1.9-panel.png)
+![Faded Balancer Pro in DaVinci Resolve Studio](assets/documentation/resolve-1.9-panel.png)
 
 | Control group | Controls |
 | --- | --- |
@@ -137,19 +124,21 @@ Guides: [Quick Start](docs/QUICK_START_TUTORIAL.md) ·
 [FAQ](docs/FAQ.md) ·
 [Troubleshooting](docs/TROUBLESHOOTING.md)
 
-## Good to know
+## Limits & notes
 
-- Auto Balance targets chromogenic dye fading. Already-balanced prints and
-  monochrome footage are left untouched; intentionally tinted shots can be
-  dialled back with **Balance Strength** or bypassed.
-- When a dye layer has faded completely into scanner noise, recovering it will
-  bring up grain—lower **Balance Strength** or follow with chroma denoising.
-- Tested in DaVinci Resolve Studio 21 on macOS (Metal), Windows (CUDA and AMD
-  OpenCL) and Linux (CUDA), plus Phoenix Finish, DIAMANT-Film DustBuster+ 15
-  and Natron 2.5. See [docs/VALIDATION.md](docs/VALIDATION.md). Premiere Pro
-  and After Effects do not support OFX plugins.
-- Release builds keep logging off by default. To capture a diagnostic log, set
-  `OFX_PLUGIN_LOGFILE` before launching your host (see
+- Already-balanced prints and monochrome footage are left untouched.
+  Intentionally tinted scenes (blue night, sepia) look like a cast to Auto
+  Balance—lower **Balance Strength**, bypass the plugin, or restore the tint in
+  a grading node afterwards.
+- When a dye layer has faded completely into scanner noise, recovering it brings
+  up grain. Lower **Balance Strength** or follow with chroma denoising.
+- Host-tested in DaVinci Resolve Studio 21 (Windows and Linux CUDA on 1.9.1;
+  macOS Metal on 1.9.0) and DIAMANT-Film DustBuster+ 15 (CPU), with OpenCL and
+  CPU support for Nuke, Natron, Phoenix and other OFX hosts. See
+  [docs/VALIDATION.md](docs/VALIDATION.md). Premiere Pro and After Effects do
+  not support OFX plugins.
+- Release builds keep logging off by default. Set `OFX_PLUGIN_LOGFILE` before
+  launching your host if you need a diagnostic log (see
   [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
 
 ## Build from source
