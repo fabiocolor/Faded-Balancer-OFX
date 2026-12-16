@@ -154,9 +154,11 @@ packaging steps are in [packaging/README.md](packaging/README.md).
 
 ## Support
 
-Faded Balancer Pro is free and open source. If it saves you time, you can
-support development on [Ko-fi](https://ko-fi.com/fabiocolor). Bug reports, test
-footage and results from other OFX hosts are always welcome.
+Faded Balancer Pro is free and open source. Developing it is not free, though:
+inference, AI subscriptions and compute all cost money. If it is useful to you,
+you can support the work on [Ko-fi](https://ko-fi.com/fabiocolor) or
+[PayPal](https://paypal.me/fabiocolor). Any help is welcome, and thank you. Bug
+reports, test footage and results from other OFX hosts are always welcome.
 
 - [GitHub Issues](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
 - [GitHub Discussions](https://github.com/fabiocolor/Faded-Balancer-OFX/discussions)
