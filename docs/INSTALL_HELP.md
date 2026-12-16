@@ -22,6 +22,10 @@ If you do not see **Open** when you right-click: open **System Settings** -> **P
 3. Extract the ZIP and run the installer `.exe`.
 4. Continue with [Install on Windows](INSTALL_WINDOWS.md).
 
+If your antivirus keeps blocking the installer, download
+`FadedBalancerPro-ofx-bundle-win64.zip` instead and copy the plugin folder in
+by hand. See [Antivirus warnings](INSTALL_WINDOWS.md#antivirus-warnings).
+
 ---
 
 After that, restart DaVinci Resolve (or your video app). The plugin will appear in your effects list.
