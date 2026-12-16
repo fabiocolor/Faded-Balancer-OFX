@@ -6,7 +6,19 @@ The Windows release includes **CUDA + OpenCL + CPU** support. The CUDA runtime
 is statically linked and OpenCL is delay-loaded, so no CUDA Toolkit
 installation is required.
 
-## Option 1 (recommended): Installer ZIP
+Close DaVinci Resolve (or your OFX host) before installing or upgrading, and
+restart it afterwards.
+
+> **Coming soon: winget.** Faded Balancer Pro has been submitted to the Windows
+> Package Manager and has passed Microsoft's automated checks, including its
+> malware scan. It is waiting for approval
+> ([microsoft/winget-pkgs#496451](https://github.com/microsoft/winget-pkgs/pull/496451)).
+> Once approved, you'll be able to install with
+> `winget install FabioColor.FadedBalancerPro`, without browser or SmartScreen
+> warnings. Until then, use one of the options below. We're also looking for a
+> free way to code-sign future Windows releases.
+
+## Option 1: Installer ZIP
 
 1. Download `FadedBalancerPro-<version>-win64.zip` from the latest release.
 2. Right-click the ZIP and choose **Extract All...**
@@ -16,7 +28,10 @@ installation is required.
 Because the installer is unsigned, Windows SmartScreen may warn you the first
 time. Click **More info** → **Run anyway** (see [Install help](INSTALL_HELP.md)).
 
-## Option 2: Manual bundle install
+## Option 2: Plugin bundle ZIP (no installer)
+
+Use this if your browser, antivirus or SmartScreen blocks the installer. It
+contains only the plugin itself.
 
 1. Download `FadedBalancerPro-ofx-bundle-win64.zip`.
 2. Extract `FadedBalancerPro.ofx.bundle` to
@@ -31,6 +46,28 @@ time. Click **More info** → **Run anyway** (see [Install help](INSTALL_HELP.md
 2. Add a user environment variable `OFX_PLUGIN_PATH` pointing to that folder
    (Start → *Edit environment variables for your account* → **New…**).
 3. Restart your host.
+
+## Antivirus warnings
+
+The installer and plugin are not code-signed, because the project is free and
+has no paid certificate. A few antivirus engines occasionally flag unsigned
+installers with generic or machine-learning verdicts (names like
+`BehavesLike…`, `Generic…` or just `Malicious`) even though the file is clean.
+To check that your download is the genuine release:
+
+1. Download `SHA256SUMS` from the same release.
+2. In PowerShell, run:
+
+   ```powershell
+   Get-FileHash .\FadedBalancerPro-<version>-win64.exe -Algorithm SHA256
+   ```
+
+3. Confirm the hash matches the line for that file in `SHA256SUMS`.
+
+If your antivirus still blocks the installer, use Option 2. If you see a named
+detection, please [open an issue](https://github.com/fabiocolor/Faded-Balancer-OFX/issues)
+with the scanner name and the VirusTotal link so it can be reported as a false
+positive.
 
 ### DustBuster+ 15
 

@@ -72,8 +72,10 @@ xattr -dr com.apple.quarantine ~/Downloads/FadedBalancerPro-<version>-mac.pkg
 
 **Windows.** Download `FadedBalancerPro-<version>-win64.zip`, extract it and
 run the `.exe`. When SmartScreen appears, click **More info** → **Run anyway**.
-Without administrator rights, use the manual bundle ZIP with `OFX_PLUGIN_PATH`
-(see [docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)).
+If your antivirus blocks the installer, or you don't have administrator
+rights, use the plugin bundle ZIP instead (see
+[docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)). A winget package
+(`FabioColor.FadedBalancerPro`) is awaiting approval from Microsoft.
 
 **Linux.**
 
