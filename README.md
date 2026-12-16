@@ -74,7 +74,8 @@ xattr -dr com.apple.quarantine ~/Downloads/FadedBalancerPro-<version>-mac.pkg
 run the `.exe`. When SmartScreen appears, click **More info** → **Run anyway**.
 If your antivirus blocks the installer, or you don't have administrator
 rights, use the plugin bundle ZIP instead (see
-[docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)).
+[docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)). A winget package
+(`FabioColor.FadedBalancerPro`) is awaiting approval from Microsoft.
 
 **Linux.**
 

@@ -9,6 +9,15 @@ installation is required.
 Close DaVinci Resolve (or your OFX host) before installing or upgrading, and
 restart it afterwards.
 
+> **Coming soon: winget.** Faded Balancer Pro has been submitted to the Windows
+> Package Manager and has passed Microsoft's automated checks, including its
+> malware scan. It is waiting for approval
+> ([microsoft/winget-pkgs#496451](https://github.com/microsoft/winget-pkgs/pull/496451)).
+> Once approved, you'll be able to install with
+> `winget install FabioColor.FadedBalancerPro`, without browser or SmartScreen
+> warnings. Until then, use one of the options below. We're also looking for a
+> free way to code-sign future Windows releases.
+
 ## Option 1: Installer ZIP
 
 1. Download `FadedBalancerPro-<version>-win64.zip` from the latest release.

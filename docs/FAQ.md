@@ -20,6 +20,9 @@ connections. Check your download against `SHA256SUMS` and, if your scanner
 still objects, install the plugin bundle ZIP instead. See
 [Antivirus warnings](INSTALL_WINDOWS.md#antivirus-warnings).
 
+A winget package is awaiting Microsoft's approval, and we're looking for a free
+way to code-sign future Windows releases.
+
 ### Why did Auto Balance leave my clip untouched?
 
 Auto Balance looks for film dye fading and skips footage that is already
