@@ -54,3 +54,36 @@ Public release assets should be user-facing only:
 - Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`, `INSTALL_LINUX.md`
 
 Keep technical diagnostics and check files with the maintainer, not in public release downloads.
+
+## winget
+
+Windows users can install with `winget install FabioColor.FadedBalancerPro`
+once the package is live in
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). The
+submitted manifests for each version are kept in
+[`packaging/windows/winget/<version>`](windows/winget/1.9.1). Submitting is free
+and needs no CI here: Microsoft's own pipeline scans and test-installs the
+installer.
+
+The 1.9.1 package was submitted in
+[microsoft/winget-pkgs#496451](https://github.com/microsoft/winget-pkgs/pull/496451).
+
+For each release:
+
+1. Wait until the plain `.exe` is live on GitHub Releases and its downloaded
+   bytes match `SHA256SUMS`.
+2. Copy the previous version folder under `packaging/windows/winget/` and update
+   `PackageVersion`, `ReleaseDate`, `InstallerUrl`, `InstallerSha256`
+   (uppercase), `LicenseUrl` and `ReleaseNotesUrl`.
+3. Submit it to microsoft/winget-pkgs as `Update: FabioColor.FadedBalancerPro
+   to <version>` and follow the pull request until it merges.
+
+The manifest uses:
+
+- `Scope: machine`, `ElevationRequirement: elevatesSelf` (the OFX folder needs
+  administrator rights)
+- `ProductCode: '{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}_is1'`. The Inno Setup
+  `AppId` registers this exact key; keep it unchanged so upgrades match.
+- `InstallerType: inno` with the explicit switches:
+  - `Silent: /VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP-`
+  - `SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP-`
