@@ -10,6 +10,16 @@ Yes. The installers are unsigned because the project is free and open source
 without paid code-signing certificates. See [Install help](INSTALL_HELP.md) for
 how to open them on macOS and Windows.
 
+### An antivirus scanner or VirusTotal flags the Windows installer. Is it malware?
+
+No. A small number of engines (for example 2 out of about 70 on VirusTotal for
+1.9.1) flag the unsigned Inno Setup installer with generic heuristic verdicts.
+The installer only copies the plugin into
+`C:\Program Files\Common Files\OFX\Plugins\`, and the plugin makes no network
+connections. Check your download against `SHA256SUMS` and, if your scanner
+still objects, install the plugin bundle ZIP instead. See
+[Antivirus warnings](INSTALL_WINDOWS.md#antivirus-warnings).
+
 ### Why did Auto Balance leave my clip untouched?
 
 Auto Balance looks for film dye fading and skips footage that is already
