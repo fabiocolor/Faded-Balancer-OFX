@@ -154,6 +154,8 @@ ctest --test-dir build -C Release --output-on-failure
 Platform build scripts (`build_unified_macos.sh`, `build_unified.ps1`) and
 packaging steps are in [packaging/README.md](packaging/README.md).
 
+See all five [free film restoration tools](https://fabiocolor.github.io/experimental-film-restoration-ml/tools/), and which one to use for which problem.
+
 ## Support
 
 Faded Balancer Pro is free and open source. Developing it is not free, though:

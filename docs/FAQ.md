@@ -71,10 +71,10 @@ the active backend automatically, and all backends produce matching output.
 
 ### Which host applications work?
 
-DaVinci Resolve Studio (macOS, Windows, Linux), Nuke, Natron, Phoenix Finish,
-and DIAMANT-Film DustBuster+ 15. See [Validation](VALIDATION.md) for what has
-been tested live. Adobe Premiere Pro and After Effects do not support OFX
-plugins.
+DaVinci Resolve, free and Studio (macOS, Windows, Linux), Nuke, Natron, Phoenix Finish,
+and DIAMANT-Film DustBuster+ 15. The Resolve tests so far are on Studio. See
+[Validation](VALIDATION.md) for what has been tested live. Adobe Premiere Pro and After
+Effects do not support OFX plugins.
 
 ### How does Faded Balancer Pro (OFX) compare to the DCTL edition?
 
