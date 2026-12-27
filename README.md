@@ -8,6 +8,12 @@ Free, open-source OFX plugin for restoring faded colour film scans, for DaVinci
 Resolve, Nuke, Natron and other OFX hosts. Built for archives, educators and
 small restoration projects.
 
+Works in **DaVinci Resolve Free and Studio** (as well as Nuke, Natron, Phoenix,
+DustBuster+ and other OFX hosts). Unlike
+[Faded Balancer DCTL](https://github.com/fabiocolor/Faded-Balancer-DCTL),
+which requires Resolve Studio, Faded Balancer Pro is an OpenFX plugin and is
+where active development happens.
+
 ![Faded Balancer Pro 1.9.1](assets/documentation/demo-1.9.1.gif)
 
 [Full-quality MP4 (1080p, 24 s)](assets/documentation/demo-1.9.1.mp4)
@@ -134,9 +140,10 @@ Guides: [Quick Start](docs/QUICK_START_TUTORIAL.md) ·
   a grading node afterwards.
 - When a dye layer has faded completely into scanner noise, recovering it brings
   up grain. Lower **Balance Strength** or follow with chroma denoising.
-- Host-tested in DaVinci Resolve Studio 21 (Windows and Linux CUDA on 1.9.1;
-  macOS Metal on 1.9.0) and DIAMANT-Film DustBuster+ 15 (CPU), with OpenCL and
-  CPU support for Nuke, Natron, Phoenix and other OFX hosts. See
+- OpenFX plugins load in both DaVinci Resolve Free and Studio; release testing
+  so far has been in DaVinci Resolve Studio 21 (Windows and Linux CUDA on
+  1.9.1; macOS Metal on 1.9.0) and DIAMANT-Film DustBuster+ 15 (CPU), with
+  OpenCL and CPU support for Nuke, Natron, Phoenix and other OFX hosts. See
   [docs/VALIDATION.md](docs/VALIDATION.md). Premiere Pro and After Effects do
   not support OFX plugins.
 - Release builds keep logging off by default. Set `OFX_PLUGIN_LOGFILE` before
@@ -153,6 +160,10 @@ ctest --test-dir build -C Release --output-on-failure
 
 Platform build scripts (`build_unified_macos.sh`, `build_unified.ps1`) and
 packaging steps are in [packaging/README.md](packaging/README.md).
+
+## Other free film restoration tools
+
+See all five [free film restoration tools](https://fabiocolor.github.io/experimental-film-restoration-ml/tools/) for how these fit together on a scan (gate weave, flicker, single-frame dust and faded colour).
 
 ## Support
 
