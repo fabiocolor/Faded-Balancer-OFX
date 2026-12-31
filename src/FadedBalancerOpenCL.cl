@@ -7,8 +7,8 @@
  Compatible with: AMD GPUs, Intel GPUs, and other OpenCL 1.2+ devices
 */
 
-#define FB_INLINE inline
-#define FB_ADDRESS
+#define FB_INLINE static inline
+#define FB_ADDRESS __constant
 #define FB_EXP exp
 #define FB_LOG log
 #define FB_SQRT sqrt
@@ -64,7 +64,7 @@ typedef struct {
 } FadedBalancerParams;
 
 // Device functions
-inline float safeSignedPow(float value, float exponent) {
+static inline float safeSignedPow(float value, float exponent) {
   if (!isfinite(value) || !isfinite(exponent) || fabs(exponent - 1.0f) <= 1e-7f)
     return value;
   float magnitude = pow(fabs(value), exponent);
@@ -72,7 +72,7 @@ inline float safeSignedPow(float value, float exponent) {
   return value < 0.0f ? -magnitude : magnitude;
 }
 
-inline float intensityToDensity(float value) {
+static inline float intensityToDensity(float value) {
   const float eps = 1e-4f;
   const float invLn10 = 0.4342944819f;
   if (!isfinite(value)) return 0.0f;
@@ -80,7 +80,7 @@ inline float intensityToDensity(float value) {
   return 4.0f - (value - eps) * (invLn10 / eps);
 }
 
-inline float densityToIntensity(float density) {
+static inline float densityToIntensity(float density) {
   const float eps = 1e-4f;
   const float ln10 = 2.302585093f;
   if (!isfinite(density)) return 0.0f;
@@ -91,7 +91,7 @@ inline float densityToIntensity(float density) {
   return eps - (density - 4.0f) * (eps * ln10);
 }
 
-inline float smoothstep01(float edge0, float edge1, float x) {
+static inline float smoothstep01(float edge0, float edge1, float x) {
   float span = edge1 - edge0;
   if (span <= 1e-7f) return x >= edge1 ? 1.0f : 0.0f;
   float t = clamp((x - edge0) / span, 0.0f, 1.0f);
@@ -101,7 +101,7 @@ inline float smoothstep01(float edge0, float edge1, float x) {
 
 // Midtone curvature on normalized density (mirrors fbdensity::densityCurve):
 // Schlick bias, endpoints fixed, linear extension outside [0, 1].
-inline float densityCurve(float u, float gamma) {
+static inline float densityCurve(float u, float gamma) {
   if (!isfinite(u)) return u;
   float gm = fmin(fmax(gamma, 0.4f), 2.5f);
   if (fabs(gm - 1.0f) <= 1e-6f) return u;
@@ -112,7 +112,7 @@ inline float densityCurve(float u, float gamma) {
   return u / (k * (1.0f - u) + 1.0f);
 }
 
-inline float effectiveDensityGain(float solvedGain, float dyeRecoveryAmount,
+static inline float effectiveDensityGain(float solvedGain, float dyeRecoveryAmount,
                                   float shadowNoiseGuard, int workflowMode) {
   float g = isfinite(solvedGain) ? fmax(0.25f, solvedGain) : 1.0f;
   float rec = clamp(dyeRecoveryAmount, 0.0f, 1.5f);
@@ -123,8 +123,8 @@ inline float effectiveDensityGain(float solvedGain, float dyeRecoveryAmount,
   return clamp(scaled, 0.25f, maxCap);
 }
 
-inline float3 applyDensityUnfade(float3 rgb,
-                                 __private const FadedBalancerParams *params) {
+static inline float3 applyDensityUnfade(float3 rgb,
+                                 __constant const FadedBalancerParams *params) {
   if (params->workflowMode == 2) return rgb;
   if (!isfinite(params->autoUnfadeStrength)) return rgb;
   float strength = clamp(params->autoUnfadeStrength, 0.0f, 1.0f);
@@ -234,11 +234,11 @@ inline float3 applyDensityUnfade(float3 rgb,
   return result;
 }
 
-inline float recoveryChannelValue(float3 value, int channel) {
+static inline float recoveryChannelValue(float3 value, int channel) {
   return channel == 0 ? value.x : (channel == 1 ? value.y : value.z);
 }
 
-inline float recoveryReferenceValue(float3 value, int channel, int reference) {
+static inline float recoveryReferenceValue(float3 value, int channel, int reference) {
   int explicitChannel = reference - 1;
   if (explicitChannel >= 0 && explicitChannel <= 2 && explicitChannel != channel)
     return recoveryChannelValue(value, explicitChannel);
@@ -247,7 +247,7 @@ inline float recoveryReferenceValue(float3 value, int channel, int reference) {
   return 0.5f * (value.x + value.y);
 }
 
-inline int recoveryTargetChannel(float3 darkSample, float3 brightSample,
+static inline int recoveryTargetChannel(float3 darkSample, float3 brightSample,
                                  int mode, int reference, int brightReady) {
   if (mode >= 2 && mode <= 4) return mode - 2;
   if (mode != 1) return -1;
@@ -288,8 +288,8 @@ inline int recoveryTargetChannel(float3 darkSample, float3 brightSample,
   return -1;
 }
 
-inline float3 applyRangeRecovery(float3 color,
-                                 __private const FadedBalancerParams *params) {
+static inline float3 applyRangeRecovery(float3 color,
+                                 __constant const FadedBalancerParams *params) {
   if (params->rangeRecoveryMode == 0 || params->rangeRecoveryStrength <= 0.0f ||
       !isfinite(params->rangeRecoveryStrength) ||
       !isfinite(params->rangeRecoveryMaxGain)) return color;
@@ -337,7 +337,7 @@ inline float3 applyRangeRecovery(float3 color,
   return color;
 }
 
-inline float3 applyLGGO(float3 rgb, float3 offset, float3 shadows,
+static inline float3 applyLGGO(float3 rgb, float3 offset, float3 shadows,
                         float3 midtones, float3 highlights) {
   rgb += offset;
   rgb += shadows;
@@ -348,7 +348,7 @@ inline float3 applyLGGO(float3 rgb, float3 offset, float3 shadows,
   return rgb;
 }
 
-inline float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
+static inline float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
   if (fadeCorrection <= 0.0f || !isfinite(fadeCorrection))
     return rgb;
 
@@ -370,7 +370,7 @@ inline float3 applyFadeCorrection(float3 rgb, float fadeCorrection) {
   return rgb;
 }
 
-inline float3 applyChannelMixer(float3 rgb, float redOutGreenIn, float redOutBlueIn,
+static inline float3 applyChannelMixer(float3 rgb, float redOutGreenIn, float redOutBlueIn,
                                 float greenOutRedIn, float greenOutBlueIn,
                                 float blueOutRedIn, float blueOutGreenIn,
                                 float donorLuminance, float mask) {
@@ -381,7 +381,7 @@ inline float3 applyChannelMixer(float3 rgb, float redOutGreenIn, float redOutBlu
   return rgb + (newRgb - rgb) * mask;
 }
 
-inline float mixingTonalMask(float3 rgb, float shadowStrength,
+static inline float mixingTonalMask(float3 rgb, float shadowStrength,
                              float highlightStrength) {
   float luma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
   float bounded = clamp(luma, 0.0f, 1.0f);
@@ -390,7 +390,7 @@ inline float mixingTonalMask(float3 rgb, float shadowStrength,
                highlightMask * highlightStrength, 0.0f, 1.0f);
 }
 
-inline float3 applyEnhancedMixing(
+static inline float3 applyEnhancedMixing(
     float3 rgb, int redDarkenWith, int redLightenWith, int greenDarkenWith,
     int greenLightenWith, int blueDarkenWith, int blueLightenWith,
     float shadowStrength, float highlightStrength, float donorLuminance) {
@@ -438,7 +438,7 @@ inline float3 applyEnhancedMixing(
   return result;
 }
 
-inline float3 applyChannelReplacement(float3 rgb, int copyRedSource,
+static inline float3 applyChannelReplacement(float3 rgb, int copyRedSource,
                                       int copyGreenSource,
                                       int copyBlueSource) {
   float3 result = rgb;
@@ -451,7 +451,7 @@ inline float3 applyChannelReplacement(float3 rgb, int copyRedSource,
   return result;
 }
 
-inline float3 applyChannelRemoval(float3 rgb, int channelRemovalMode) {
+static inline float3 applyChannelRemoval(float3 rgb, int channelRemovalMode) {
   if (channelRemovalMode == 1)
     rgb.x = 0.0f;
   else if (channelRemovalMode == 2)
@@ -464,7 +464,7 @@ inline float3 applyChannelRemoval(float3 rgb, int channelRemovalMode) {
   return rgb;
 }
 
-inline float3 applyExactSourceLuma(float3 rgb, float origLuma, int exactSourceLuma) {
+static inline float3 applyExactSourceLuma(float3 rgb, float origLuma, int exactSourceLuma) {
   if (exactSourceLuma == 0) return rgb;
   float curLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
   float deltaY = origLuma - curLuma;
@@ -472,8 +472,8 @@ inline float3 applyExactSourceLuma(float3 rgb, float origLuma, int exactSourceLu
   return (float3)(rgb.x + deltaY, rgb.y + deltaY, rgb.z + deltaY);
 }
 
-inline float3 applyChannelIsolation(float3 rgb, float3 origRgb, int x, int width,
-                                    __private const FadedBalancerParams *params) {
+static inline float3 applyChannelIsolation(float3 rgb, float3 origRgb, int x, int width,
+                                    __constant const FadedBalancerParams *params) {
   int isolationMode = params->channelIsolation;
   if (isolationMode == 1)
     return (float3)(rgb.x, rgb.x, rgb.x);
@@ -537,94 +537,102 @@ inline float3 applyChannelIsolation(float3 rgb, float3 origRgb, int x, int width
   return rgb;
 }
 
-inline float diagnosticLogPreview(float value) {
+static inline float diagnosticLogPreview(float value) {
   if (isnan(value) || value <= 0.0f) return 0.0f;
   if (isinf(value)) return 1.0f;
   return 1.0f - 1.0f / (1.0f + value);
 }
 
-inline float3 diagnosticLogPreviewRGB(float3 value) {
+static inline float3 diagnosticLogPreviewRGB(float3 value) {
   return (float3)(diagnosticLogPreview(value.x), diagnosticLogPreview(value.y),
                   diagnosticLogPreview(value.z));
 }
 
-inline void applyPreset(int preset, __private FadedBalancerParams *params) {
+typedef struct {
+  float globalOffset, globalHighlights;
+  float redOffset, redShadows, redMidtones, redHighlights;
+  float greenHighlights;
+  float blueShadows, blueHighlights;
+  int blueDarkenWith;
+} PresetOverrides;
+
+static inline void applyPreset(int preset, __private PresetOverrides *po) {
   if (preset == 0)
     return;
 
   switch (preset) {
   case 1:
-    params->globalOffset = 0.090f;
-    params->globalHighlights = 0.920f;
-    params->redMidtones = 0.437f;
-    params->redHighlights = 1.426f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.090f;
+    po->globalHighlights = 0.920f;
+    po->redMidtones = 0.437f;
+    po->redHighlights = 1.426f;
+    po->blueDarkenWith = 2;
     break;
   case 2:
-    params->globalOffset = 0.035f;
-    params->redMidtones = 0.325f;
-    params->redHighlights = 1.269f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.035f;
+    po->redMidtones = 0.325f;
+    po->redHighlights = 1.269f;
+    po->blueDarkenWith = 2;
     break;
   case 3:
-    params->globalOffset = 0.043f;
-    params->globalHighlights = 1.112f;
-    params->redMidtones = 0.212f;
-    params->redHighlights = 1.269f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.043f;
+    po->globalHighlights = 1.112f;
+    po->redMidtones = 0.212f;
+    po->redHighlights = 1.269f;
+    po->blueDarkenWith = 2;
     break;
   case 4:
-    params->globalHighlights = 1.089f;
-    params->redMidtones = 0.280f;
-    params->redHighlights = 1.224f;
-    params->blueShadows = -0.050f;
+    po->globalHighlights = 1.089f;
+    po->redMidtones = 0.280f;
+    po->redHighlights = 1.224f;
+    po->blueShadows = -0.050f;
     break;
   case 5:
-    params->globalOffset = 0.074f;
-    params->globalHighlights = 0.887f;
-    params->redOffset = -0.229f;
-    params->redShadows = -0.500f;
-    params->redMidtones = 1.471f;
-    params->redHighlights = 3.000f;
-    params->greenHighlights = 0.954f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.074f;
+    po->globalHighlights = 0.887f;
+    po->redOffset = -0.229f;
+    po->redShadows = -0.500f;
+    po->redMidtones = 1.471f;
+    po->redHighlights = 3.000f;
+    po->greenHighlights = 0.954f;
+    po->blueDarkenWith = 2;
     break;
   case 6:
-    params->globalOffset = 0.097f;
-    params->globalHighlights = 0.842f;
-    params->redMidtones = 0.325f;
-    params->redHighlights = 1.000f;
-    params->blueHighlights = 1.067f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.097f;
+    po->globalHighlights = 0.842f;
+    po->redMidtones = 0.325f;
+    po->redHighlights = 1.000f;
+    po->blueHighlights = 1.067f;
+    po->blueDarkenWith = 2;
     break;
   case 7:
-    params->globalOffset = -0.043f;
-    params->redMidtones = 0.617f;
-    params->redHighlights = 1.224f;
+    po->globalOffset = -0.043f;
+    po->redMidtones = 0.617f;
+    po->redHighlights = 1.224f;
     break;
   case 8:
-    params->globalOffset = 0.120f;
-    params->globalHighlights = 0.864f;
-    params->redShadows = 0.004f;
-    params->redMidtones = 0.235f;
-    params->redHighlights = 1.426f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.120f;
+    po->globalHighlights = 0.864f;
+    po->redShadows = 0.004f;
+    po->redMidtones = 0.235f;
+    po->redHighlights = 1.426f;
+    po->blueDarkenWith = 2;
     break;
   case 9:
-    params->globalOffset = -0.167f;
-    params->globalHighlights = 1.067f;
-    params->redMidtones = 0.235f;
-    params->redHighlights = 1.629f;
-    params->blueShadows = -0.260f;
-    params->blueHighlights = 1.179f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = -0.167f;
+    po->globalHighlights = 1.067f;
+    po->redMidtones = 0.235f;
+    po->redHighlights = 1.629f;
+    po->blueShadows = -0.260f;
+    po->blueHighlights = 1.179f;
+    po->blueDarkenWith = 2;
     break;
   case 10:
-    params->globalOffset = 0.035f;
-    params->globalHighlights = 1.200f;
-    params->blueShadows = -0.080f;
-    params->blueHighlights = 1.060f;
-    params->blueDarkenWith = 2;
+    po->globalOffset = 0.035f;
+    po->globalHighlights = 1.200f;
+    po->blueShadows = -0.080f;
+    po->blueHighlights = 1.060f;
+    po->blueDarkenWith = 2;
     break;
   }
 }
@@ -650,42 +658,54 @@ __kernel void FadedBalancerKernel(
   float origLuma = origRgb.x * 0.2126f + origRgb.y * 0.7152f + origRgb.z * 0.0722f;
   float3 rgb = origRgb;
 
-  // Apply preset (non-destructive local modification)
-  FadedBalancerParams localParams = *params;
-  applyPreset(localParams.preset, &localParams);
+  // Apply preset overrides in registers only (avoids spilling the full constant struct)
+  PresetOverrides po;
+  po.globalOffset = params->globalOffset;
+  po.globalHighlights = params->globalHighlights;
+  po.redOffset = params->redOffset;
+  po.redShadows = params->redShadows;
+  po.redMidtones = params->redMidtones;
+  po.redHighlights = params->redHighlights;
+  po.greenHighlights = params->greenHighlights;
+  po.blueShadows = params->blueShadows;
+  po.blueHighlights = params->blueHighlights;
+  po.blueDarkenWith = params->blueDarkenWith;
+  if (params->preset != 0) {
+    applyPreset(params->preset, &po);
+  }
 
   // Stage 0a: Optical-density multi-channel unfade + guardrails
-  rgb = applyDensityUnfade(rgb, &localParams);
-  MatchPixel balanced = applyNeutralEndpoints(&localParams.balance, rgb.x, rgb.y, rgb.z);
+  rgb = applyDensityUnfade(rgb, params);
+  MatchPixel balanced = applyNeutralEndpoints(&params->balance, rgb.x, rgb.y, rgb.z);
   rgb = (float3)(balanced.r, balanced.g, balanced.b);
   float3 matchKey = rgb;
 
   // Stage 0b: Progressive two-point channel recovery
-  rgb = applyRangeRecovery(rgb, &localParams);
+  rgb = applyRangeRecovery(rgb, params);
 
   // 1. Global adjustments
-  float3 globalOffset = (float3)(localParams.globalOffset, localParams.globalOffset, localParams.globalOffset);
-  float3 globalShadows = (float3)(localParams.globalShadows, localParams.globalShadows, localParams.globalShadows);
-  float3 globalMidtones = (float3)(localParams.globalMidtones, localParams.globalMidtones, localParams.globalMidtones);
-  float3 globalHighlights = (float3)(localParams.globalHighlights, localParams.globalHighlights, localParams.globalHighlights);
+  float3 globalOffset = (float3)(po.globalOffset, po.globalOffset, po.globalOffset);
+  float3 globalShadows = (float3)(params->globalShadows, params->globalShadows, params->globalShadows);
+  float3 globalMidtones = (float3)(params->globalMidtones, params->globalMidtones, params->globalMidtones);
+  float3 globalHighlights = (float3)(po.globalHighlights, po.globalHighlights, po.globalHighlights);
 
   rgb = applyLGGO(rgb, globalOffset, globalShadows, globalMidtones, globalHighlights);
 
   // 2. Fade correction
-  rgb = applyFadeCorrection(rgb, localParams.fadeCorrection);
+  rgb = applyFadeCorrection(rgb, params->fadeCorrection);
 
   float preChannelLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
 
   // 3. Per-channel processing
   rgb = applyLGGO(
       rgb,
-      (float3)(localParams.redOffset, localParams.greenOffset, localParams.blueOffset),
-      (float3)(localParams.redShadows, localParams.greenShadows, localParams.blueShadows),
-      (float3)(localParams.redMidtones, localParams.greenMidtones, localParams.blueMidtones),
-      (float3)(localParams.redHighlights, localParams.greenHighlights, localParams.blueHighlights));
+      (float3)(po.redOffset, params->greenOffset, params->blueOffset),
+      (float3)(po.redShadows, params->greenShadows, po.blueShadows),
+      (float3)(po.redMidtones, params->greenMidtones, params->blueMidtones),
+      (float3)(po.redHighlights, po.greenHighlights, po.blueHighlights));
 
   // 4. Luminance preservation (optional)
-  if (localParams.preserveLuminance) {
+  if (params->preserveLuminance) {
     float postChannelLuma = rgb.x * 0.2126f + rgb.y * 0.7152f + rgb.z * 0.0722f;
     if (fabs(postChannelLuma) > 1e-9f) {
       float lumaScale = preChannelLuma / postChannelLuma;
@@ -704,8 +724,8 @@ __kernel void FadedBalancerKernel(
 
   // 6. Enhanced Channel Mixing
   int blueDarkenWith_l = params->blueDarkenWith;
-  if (localParams.preset >= 1 && localParams.preset <= 10) {
-    blueDarkenWith_l = localParams.blueDarkenWith;
+  if (params->preset >= 1 && params->preset <= 10) {
+    blueDarkenWith_l = po.blueDarkenWith;
   }
 
   rgb = applyEnhancedMixing(
@@ -715,23 +735,23 @@ __kernel void FadedBalancerKernel(
       params->donorLuminanceAdjust);
 
   // 7. Channel replacement
-  rgb = applyChannelReplacement(rgb, localParams.copyRedSource,
-                                localParams.copyGreenSource,
-                                localParams.copyBlueSource);
+  rgb = applyChannelReplacement(rgb, params->copyRedSource,
+                                params->copyGreenSource,
+                                params->copyBlueSource);
 
   // 8. Channel removal
-  rgb = applyChannelRemoval(rgb, localParams.channelRemovalMode);
+  rgb = applyChannelRemoval(rgb, params->channelRemovalMode);
 
   // 8b. Exact Source-Luminance Contract (optional)
-  rgb = applyExactSourceLuma(rgb, origLuma, localParams.exactSourceLuma);
-  MatchPixel matched = applyReferenceMatch(&localParams.reference, origRgb.x, origRgb.z, origLuma, matchKey.x, matchKey.y, matchKey.z, rgb.x, rgb.y, rgb.z);
+  rgb = applyExactSourceLuma(rgb, origLuma, params->exactSourceLuma);
+  MatchPixel matched = applyReferenceMatch(&params->reference, origRgb.x, origRgb.z, origLuma, matchKey.x, matchKey.y, matchKey.z, rgb.x, rgb.y, rgb.z);
   rgb = (float3)(matched.r, matched.g, matched.b);
 
   // 9. Channel Isolation & v1.8 Diagnostic Inspection Modes
-  rgb = applyChannelIsolation(rgb, origRgb, x, p_Width, &localParams);
+  rgb = applyChannelIsolation(rgb, origRgb, x, p_Width, params);
 
   // 10. Optional diagnostic log preview
-  if (localParams.outputToCineon) {
+  if (params->outputToCineon) {
     rgb = diagnosticLogPreviewRGB(rgb);
   }
 
