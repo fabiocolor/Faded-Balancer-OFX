@@ -47,6 +47,9 @@ One plugin handles the whole pass:
   and click **Match Whole Frame**.
 - **Export LUT:** save the active balance and reference match as a 33×33×33
   `.cube` file.
+- **Headless CLI (`faded-balancer`):** batch-analyze and render DPX (8/10/12/16-bit)
+  and OpenEXR sequences without an OFX host, sharing the plugin's exact solver
+  and GPU kernels (`--backend auto|opencl|cuda|metal|cpu`). See [CLI Guide](docs/CLI.md).
 - **Before / After:** split-screen wipe directly in the viewer.
 
 ## Before / After
@@ -126,6 +129,7 @@ Restart your host afterwards. The plugin goes in the standard OFX folder:
 | Export LUT | New .cube file, Choose .cube…, Export LUT |
 
 Guides: [Quick Start](docs/QUICK_START_TUTORIAL.md) ·
+[Headless CLI](docs/CLI.md) ·
 [Workflows](docs/WORKFLOWS.md) ·
 [Parameter Reference](docs/PARAMETER_REFERENCE.md) ·
 [Film Fading Background](docs/BACKGROUND_FILM_FADING.md) ·
