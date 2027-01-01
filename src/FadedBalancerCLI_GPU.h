@@ -5,8 +5,8 @@
 #ifndef FADED_BALANCER_CLI_GPU_H
 #define FADED_BALANCER_CLI_GPU_H
 
-#include "FadedBalancerDPX.h"
 #include "FadedBalancerDensitySolver.h"
+#include "FadedBalancerIOTypes.h"
 #include "FadedBalancerMatch.h"
 
 #include <cstdint>

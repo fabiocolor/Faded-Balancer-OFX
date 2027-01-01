@@ -3,6 +3,7 @@
 // works on headless CPU-only systems without libOpenCL installed, and caches
 // compiled OpenCL program binaries in the user cache directory for near-instant startup.
 #include "FadedBalancerCLI_GPU.h"
+#include "FadedBalancerDPX.h"
 #include "FadedBalancerFS.h"
 
 #include <algorithm>
