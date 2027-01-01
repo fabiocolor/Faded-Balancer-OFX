@@ -25,22 +25,34 @@ From repository root:
 ./packaging/macos/create_combined_pkg.sh [version]
 ```
 
-- `version` is optional; default is `1.9.1`.
-- Output: `packaging/macos/output/FadedBalancerPro-1.9.1-mac.pkg` (wrapped into `FadedBalancerPro-1.9.1-macos.zip` for public release assets).
+- `version` is optional; default is `1.10.0`.
+- Output: `packaging/macos/output/FadedBalancerPro-1.10.0-mac.pkg` (wrapped into `FadedBalancerPro-1.10.0-macos.zip` for public release assets).
 
 ### Windows (one .exe: Install or Uninstall)
 
 1. Build the plugin: `.\build_unified.ps1` (from repo root).
 2. Compile `packaging\windows\FadedBalancerPro.iss` with Inno Setup (or `iscc packaging\windows\FadedBalancerPro.iss`).
-3. Output: `FadedBalancerPro-1.9.1-win64.exe` (wrapped into `FadedBalancerPro-1.9.1-win64.zip` for public release assets).
+3. Output: `FadedBalancerPro-1.10.0-win64.exe` (wrapped into `FadedBalancerPro-1.10.0-win64.zip` for public release assets).
 
 Update `MyAppVersion` in the `.iss` when releasing a new version.
 
 ### Linux (self-contained `.tar.gz` with `install.sh` and `uninstall.sh`)
 
 1. Build the plugin into `build_unified/FadedBalancerPro.ofx.bundle` (with CUDA static `cudart` + OpenCL + CPU).
-2. Stage `FadedBalancerPro.ofx.bundle`, `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, and `docs/INSTALL_LINUX.md` into `FadedBalancerPro-1.9.1-linux-x86_64.tar.gz`.
+2. Stage `FadedBalancerPro.ofx.bundle`, `packaging/linux/install.sh`, `packaging/linux/uninstall.sh`, and `docs/INSTALL_LINUX.md` into `FadedBalancerPro-1.10.0-linux-x86_64.tar.gz`.
 3. After the Linux build, confirm the plug-in does not link `libcudart` (`ldd`) and does not import `std::filesystem` (`nm -D -u … | grep St10filesystem` must be empty). That ABI check is a local step, not a CI job.
+
+### Command line (all platforms)
+
+1. Build with OpenEXR linked statically, so the command runs on computers
+   without OpenEXR: build OpenEXR 3.3.5 with `-DBUILD_SHARED_LIBS=OFF
+   -DOPENEXR_FORCE_INTERNAL_IMATH=ON -DOPENEXR_FORCE_INTERNAL_DEFLATE=ON` and
+   pass its install folder as `CMAKE_PREFIX_PATH`. On macOS build it, and the
+   plug-in, for `arm64;x86_64`.
+2. `python packaging/package_cli.py <version> --executable <built faded-balancer> --output dist`
+   writes `FadedBalancerCLI-<version>-<platform>` with the guide, the licences
+   and a manifest. It refuses uncommitted source and a version mismatch.
+3. On Linux, `ldd` must list no OpenEXR, Imath or `libcudart`.
 
 ## Release
 
@@ -51,6 +63,7 @@ Public release assets should be user-facing only:
 - **Mac installer ZIP:** `FadedBalancerPro-<version>-macos.zip` (contains `.pkg`)
 - **Windows installer ZIP:** `FadedBalancerPro-<version>-win64.zip` (contains `.exe`)
 - **Linux installer tarball:** `FadedBalancerPro-<version>-linux-x86_64.tar.gz` (contains `install.sh`, `uninstall.sh`, bundle, and `INSTALL_LINUX.md`)
+- **Command line archives:** `FadedBalancerCLI-<version>-windows-x64.zip`, `-macos-universal.tar.gz`, `-linux-x64.tar.gz`
 - Optional install guides: `INSTALL_MACOS.md`, `INSTALL_WINDOWS.md`, `INSTALL_LINUX.md`
 
 Keep technical diagnostics and check files with the maintainer, not in public release downloads.

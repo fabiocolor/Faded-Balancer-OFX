@@ -1,4 +1,4 @@
-// Faded Balancer Pro — Headless CLI (1.9.1)
+// Faded Balancer Pro — Headless CLI (1.10.0)
 //
 // Signal-path preparation & restoration for archival film scans:
 //   1. Exact Faded Balancer Pro optical-density channel balance (FadedBalancerDensitySolver.h)
@@ -42,7 +42,7 @@
 
 using namespace fbdensity;
 
-static constexpr const char *kCliVersion = "1.9.1";
+static constexpr const char *kCliVersion = "1.10.0";
 static constexpr const char *kToolName = "faded-balancer-headless";
 static constexpr int kExitOk = 0;
 static constexpr int kExitFailed = 1;

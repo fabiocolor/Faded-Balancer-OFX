@@ -327,7 +327,7 @@ if(APPLE)
     set(PLUGIN_EXE "${PLUGIN_BASE_NAME}.ofx")
     set(BUNDLE_IDENTIFIER "com.fabiocolor.FadedBalancer")
     set(BUNDLE_SIGNATURE "????")
-    set(PLUGIN_VERSION "1.9.1")
+    set(PLUGIN_VERSION "1.10.0")
 
     configure_file(
       "${CMAKE_SOURCE_DIR}/Info.plist.in"

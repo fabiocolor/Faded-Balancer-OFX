@@ -137,7 +137,7 @@ static std::string reelSummaryTail(const fbreel::Snapshot &snap) {
 #define kPluginIdentifier "com.fabiocolor.FadedBalancer"
 #endif
 #define kPluginVersionMajor 1
-#define kPluginVersionMinor 9
+#define kPluginVersionMinor 10
 
 #define kSupportsTiles false
 #define kSupportsMultiResolution true
@@ -7633,7 +7633,7 @@ public:
       v->setLabels("Version", "Version", "Version");
       v->setScriptName("aboutVersion");
       v->setStringType(OFX::eStringTypeLabel);
-      v->setDefault("v1.9.1");
+      v->setDefault("v1.10.0");
       v->setAnimates(false);
       v->setEnabled(false);
       addToPage(v);
