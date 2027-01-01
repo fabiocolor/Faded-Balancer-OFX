@@ -192,9 +192,6 @@ if(BUILD_CLI)
     src/FadedBalancerCLI.cpp
     src/FadedBalancerCLI_GPU.cpp
     src/FadedBalancerReferenceStill.cpp)
-  if(CUDAToolkit_FOUND)
-    list(APPEND CLI_SOURCES src/FadedBalancerCLI_CUDA.cu src/FadedBalancerCUDA.cu)
-  endif()
   if(UNIFIED_HAS_METAL)
     list(APPEND CLI_SOURCES src/FadedBalancerCLI_Metal.mm)
   endif()
@@ -210,14 +207,19 @@ if(BUILD_CLI)
     message(STATUS "FadedBalancer CLI: OpenCL GPU acceleration ENABLED (embedded kernel, dynamic ICD)")
   endif()
   if(CUDAToolkit_FOUND)
-    if(TARGET CUDA::cudart_static)
-      target_link_libraries(faded-balancer PRIVATE CUDA::cudart_static)
-    else()
-      target_link_libraries(faded-balancer PRIVATE CUDA::cudart)
-    endif()
-    set_target_properties(faded-balancer PROPERTIES
+    # A library of its own: OpenEXR's targets pass MSVC's /EHsc to everything that links them,
+    # and nvcc takes that for a second input file.
+    add_library(faded_balancer_cli_cuda STATIC src/FadedBalancerCLI_CUDA.cu src/FadedBalancerCUDA.cu)
+    target_include_directories(faded_balancer_cli_cuda PRIVATE src "${CMAKE_BINARY_DIR}")
+    set_target_properties(faded_balancer_cli_cuda PROPERTIES
       CUDA_SEPARABLE_COMPILATION ON
       CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+    if(TARGET CUDA::cudart_static)
+      target_link_libraries(faded_balancer_cli_cuda PUBLIC CUDA::cudart_static)
+    else()
+      target_link_libraries(faded_balancer_cli_cuda PUBLIC CUDA::cudart)
+    endif()
+    target_link_libraries(faded-balancer PRIVATE faded_balancer_cli_cuda)
     message(STATUS "FadedBalancer CLI: CUDA GPU acceleration ENABLED")
   endif()
   if(UNIFIED_HAS_METAL)
