@@ -53,6 +53,13 @@ Update `MyAppVersion` in the `.iss` when releasing a new version.
    writes `FadedBalancerCLI-<version>-<platform>` with the guide, the licences
    and a manifest. It refuses uncommitted source and a version mismatch.
 3. On Linux, `ldd` must list no OpenEXR, Imath or `libcudart`.
+4. On Windows use the static C++ runtime, so the command starts without the
+   Visual C++ Redistributable: configure OpenEXR and a separate build folder for
+   the command with `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, and OpenEXR
+   also with `-DCMAKE_POLICY_DEFAULT_CMP0091=NEW`, without which it ignores that
+   setting. `dumpbin /dependents` then lists only `KERNEL32.dll`.
+5. On macOS set `MACOSX_DEPLOYMENT_TARGET=13.0` for OpenEXR, the plug-in and the
+   command. Without it they need the macOS version of the build computer.
 
 ## Release
 

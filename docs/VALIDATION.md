@@ -4,13 +4,14 @@ Validation is recorded per host, version, operating system, and backend. A
 successful build or plug-in discovery is not a render pass. Each host result
 below required a non-identity output and a clean backend-completion marker.
 
-## v1.10.0 — offline checks, 1 January 2027
+## v1.10.0 — offline checks on Windows, macOS and Linux, 1 January 2027
 
-No host application has run 1.10.0 yet. Synthetic pictures only.
-- **Linux build:** Ubuntu 24.04 container, GCC 13, CUDA 12.9.86, OpenCL and OpenEXR 3.3.5 linked statically. CTest 5/5, `test_v170_pipeline.py` and `test_v180_pipeline.py` pass. The plug-in imports no `St10filesystem` symbols and does not link `libcudart`. The command line links only the C and C++ runtimes.
+Synthetic pictures only. No host has shown a picture changed by 1.10.0 yet: the plug-in's own code differs from 1.9.1 only in its version number and its OpenCL program.
+- **Builds:** Windows 11 (MSVC 19.44, CUDA 13.1.115), macOS 27.2 (universal, runs on macOS 13 or later) and an Ubuntu 24.04 container (GCC 13, CUDA 12.9.86), each with OpenCL or Metal and with OpenEXR 3.3.5 linked statically. CTest 5/5 on each. On Windows `gpu_backends` shows CUDA and OpenCL match the CPU on an RTX 3090. On Linux `test_v170_pipeline.py` and `test_v180_pipeline.py` pass, the plug-in imports no `St10filesystem` symbols and neither binary links `libcudart`.
 - **Plug-in OpenCL program against 1.9.1:** 440 random settings covering all 11 presets, run directly on an AMD Radeon 680M through both the AMD and the Mesa (rusticl) drivers. Every output is bit-identical to the 1.9.1 program.
-- **Command line, Linux, OpenCL (AMD Radeon 680M):** synthetic faded 10-bit DPX and half-float EXR. OpenCL and CPU agree within 4e-7. Asking for CUDA without an NVIDIA card stops with exit status 3.
-- Not run for 1.10.0: the CUDA command line on an NVIDIA card (built only), Windows, macOS and Metal, and any host application.
+- **Plug-in loading:** the bundle loads and reports version 1.10 on all three systems. Phoenix Finish 2026.4.007 on Windows lists it, adds it to a clip and exports with it at its default settings, which leave the picture unchanged.
+- **Command line:** the packaged command on synthetic faded 10-bit DPX and half-float EXR: CUDA, OpenCL and CPU on an RTX 3090 (Windows), Metal, OpenCL and CPU on an Apple M5 Pro, OpenCL and CPU on an AMD Radeon 680M (Linux). Every backend agrees with the CPU within one 10-bit code for DPX and 5e-7 for EXR. `auto` chose CUDA, Metal and OpenCL. Asking for CUDA without an NVIDIA card stops with exit status 3.
+- Not run for 1.10.0: the Linux command line on CUDA (built only), Intel Macs, and Resolve.
 
 ## v1.9.1 — offline checks and Linux and Windows Resolve, 2 December 2026
 

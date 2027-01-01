@@ -17,7 +17,8 @@ Drop-in update from 1.9.1. Saved grades do not change.
 
 ### Packages
 
-- **macOS Universal (`arm64` + `x86_64`):** `FadedBalancerPro-1.10.0-macos.zip`
+- **macOS 13 or later, Universal (`arm64` + `x86_64`):**
+  `FadedBalancerPro-1.10.0-macos.zip`
   (combined Install/Uninstall `.pkg`) or `FadedBalancerPro-ofx-bundle-macos.zip`.
 - **Windows x64:** `FadedBalancerPro-1.10.0-win64.zip` / `.exe` installer, or
   `FadedBalancerPro-ofx-bundle-win64.zip`. No CUDA Toolkit required.
