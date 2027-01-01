@@ -34,11 +34,16 @@ static void check(bool ok, const char *what) {
 }
 
 static int runCmd(const std::string &cmd) {
+#ifdef _WIN32
+  // cmd.exe has no /dev/null and drops the outermost pair of quotes.
+  std::string win = cmd;
+  for (size_t at; (at = win.find("/dev/null")) != std::string::npos;) win.replace(at, 9, "NUL");
+  return std::system(("\"" + win + "\"").c_str());
+#else
   int rc = std::system(cmd.c_str());
-#ifndef _WIN32
   if (WIFEXITED(rc)) return WEXITSTATUS(rc);
-#endif
   return rc;
+#endif
 }
 
 static bool writeSyntheticSeq(const fs::path &dir, int nFrames, int w, int h,
@@ -146,10 +151,14 @@ int main(int argc, char **argv) {
   check(ctrlText.find("\"backend\"") != std::string::npos, "controls exposes backend");
   check(ctrlText.find("\"pick_neutral\"") != std::string::npos, "controls exposes pick_neutral");
   check(ctrlText.find("\"reference_still\"") != std::string::npos, "controls exposes reference_still");
-  const bool hasOpenCL = ctrlText.find("\"available\": [\"opencl\"") != std::string::npos ||
-                         ctrlText.find("\"opencl\"") != std::string::npos &&
-                         ctrlText.find("\"available\":") != std::string::npos &&
-                         ctrlText.substr(ctrlText.find("\"available\":")).find("\"opencl\"") < 64;
+  // The GPU backends that work here, in the order "auto" tries them.
+  std::vector<std::string> gpus;
+  const size_t listAt = ctrlText.find("\"available\":");
+  check(listAt != std::string::npos, "controls lists available backends");
+  const std::string available =
+      listAt == std::string::npos ? "" : ctrlText.substr(listAt, ctrlText.find(']', listAt) - listAt);
+  for (const char *name : {"metal", "cuda", "opencl"})
+    if (available.find("\"" + std::string(name) + "\"") != std::string::npos) gpus.push_back(name);
 
   // 2. Faded magenta DPX (little-endian) -> balanced + .cube
   const fs::path fadedIn = tmp / "faded_in";
@@ -188,10 +197,23 @@ int main(int argc, char **argv) {
   check(fbio::readDPX((fadedOutAuto / "shot.0001.dpx").string(), outAuto1, err), "read faded out auto");
   float diffAuto = maxRgbDiff(outCpu1, outAuto1);
   check(diffAuto <= (1.01f / 1023.0f), "auto (GPU) vs CPU parity <= 1 DPX10 code");
-  if (hasOpenCL) {
-    check(js.find("\"selected\": \"opencl\"") != std::string::npos, "auto selected OpenCL GPU");
-    check(js.find("\"direct_dpx10_gpu\": true") != std::string::npos, "OpenCL used direct 10-bit DPX GPU path");
-    std::printf("  [OpenCL GPU vs CPU direct DPX10 max diff: %.6f]\n", diffAuto);
+  const std::string expected = gpus.empty() ? "cpu" : gpus.front();
+  check(js.find("\"selected\": \"" + expected + "\"") != std::string::npos, "auto selected the first available GPU");
+  for (const std::string &gpu : gpus) {
+    const fs::path out = tmp / ("faded_out_" + gpu);
+    const fs::path json = tmp / ("faded_summary_" + gpu + ".json");
+    cmd = "\"" + cli + "\" render --backend " + gpu + " --input \"" + fadedIn.string() + "\" --output \"" +
+          out.string() + "\" --frames 1-3 --summary \"" + json.string() + "\" --quiet";
+    check(runCmd(cmd) == 0, ("render faded DPX (" + gpu + ")").c_str());
+    js = readText(json);
+    check(js.find("\"selected\": \"" + gpu + "\"") != std::string::npos, (gpu + " backend reported").c_str());
+    if (gpu == "opencl")
+      check(js.find("\"direct_dpx10_gpu\": true") != std::string::npos, "OpenCL used direct 10-bit DPX GPU path");
+    fbio::Image gpuOut;
+    check(fbio::readDPX((out / "shot.0001.dpx").string(), gpuOut, err), "read faded out GPU");
+    const float diff = maxRgbDiff(outCpu1, gpuOut);
+    check(diff <= (1.01f / 1023.0f), (gpu + " vs CPU parity <= 1 DPX10 code").c_str());
+    std::printf("  [%s vs CPU DPX10 max diff: %.6f]\n", gpu.c_str(), diff);
   }
 
   // 4. Dark under-exposed DPX (big-endian) -> highlight-safe & shadow-safe luma prep + GPU/CPU parity
