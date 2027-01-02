@@ -1,6 +1,6 @@
 # Faded Balancer Pro
 
-[![Version](https://img.shields.io/badge/version-1.10.0-blue?style=flat-square)](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)
+[![Version](https://img.shields.io/badge/version-1.11.0-blue?style=flat-square)](https://github.com/fabiocolor/Faded-Balancer-OFX/releases)
 [![Licence](https://img.shields.io/badge/licence-MIT-green?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=flat-square)](#install)
 

@@ -206,11 +206,11 @@ def test_v180_backend_parity_and_version_alignment() -> None:
     # Version alignment across plugin, About, CMake, and packaging
     version_checks = [
         (ROOT / "src/FadedBalancerPro_Unified.cpp", "#define kPluginVersionMinor 10"),
-        (ROOT / "src/FadedBalancerPro_Unified.cpp", 'v->setDefault("v1.10.0")'),
-        (ROOT / "CMakeLists.txt", 'set(PLUGIN_VERSION "1.10.0")'),
-        (ROOT / "packaging/windows/FadedBalancerPro.iss", '#define MyAppVersion "1.10.0"'),
-        (ROOT / "packaging/macos/create_combined_pkg.sh", 'VERSION="${1:-1.10.0}"'),
-        (ROOT / "src/FadedBalancerCLI.cpp", 'kCliVersion = "1.10.0"'),
+        (ROOT / "src/FadedBalancerPro_Unified.cpp", 'v->setDefault("v1.11.0")'),
+        (ROOT / "CMakeLists.txt", 'set(PLUGIN_VERSION "1.11.0")'),
+        (ROOT / "packaging/windows/FadedBalancerPro.iss", '#define MyAppVersion "1.11.0"'),
+        (ROOT / "packaging/macos/create_combined_pkg.sh", 'VERSION="${1:-1.11.0}"'),
+        (ROOT / "src/FadedBalancerCLI.cpp", 'kCliVersion = "1.11.0"'),
     ]
     for path, needle in version_checks:
         if needle not in path.read_text(encoding="utf-8"):

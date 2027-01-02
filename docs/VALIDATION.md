@@ -4,6 +4,15 @@ Validation is recorded per host, version, operating system, and backend. A
 successful build or plug-in discovery is not a render pass. Each host result
 below required a non-identity output and a clean backend-completion marker.
 
+## v1.11.0 — command line carries every plug-in stage, Linux only, 2 January 2027
+
+The plug-in's processing code is unchanged from 1.10.0 (version number only). No host has been run with 1.11.0.
+- **Build and tests:** Linux x86_64 (GCC), OpenCL and CPU, OpenEXR linked. CTest 5/5; `cli_signal_prep` now renders 17 stage groups and requires each to change the picture and the GPU to agree with the CPU within one 10-bit code. `test_v170_pipeline.py` and `test_v180_pipeline.py` pass.
+- **Against 1.10.0:** real 10-bit DPX film frames (720x546, overscanned), default options and Pick Neutral with Exact Source Luminance: the 1.11.0 output is bit-identical to the packaged 1.10.0 command on CPU and on OpenCL.
+- **New stages, CPU against OpenCL (AMD Radeon 680M):** 23 option groups on the same frames: tone trims, Dye / Colour Recovery, given black and white, second neutral pick, legacy density curve, two-point recovery (values and picks), global, fade correction, per channel with Preserve Luminance, mixer, darken / lighten, replace, remove, presets, every diagnostic view, Match One Colour with Protect Colour and its coverage. Largest difference: one 10-bit code.
+- **Saved balance:** a render with `--load-balance` is bit-identical to the render that wrote it with `--save-balance`.
+- Not run for 1.11.0: CUDA, Metal, Windows, macOS, and any OFX host. On those the new stages are code-compatible only: the GPU backends receive them through the same kernel parameters the plug-in fills.
+
 ## v1.10.0 — offline checks on Windows, macOS and Linux, 1 January 2027
 
 Synthetic pictures only. No host has shown a picture changed by 1.10.0 yet: the plug-in's own code differs from 1.9.1 only in its version number and its OpenCL program.

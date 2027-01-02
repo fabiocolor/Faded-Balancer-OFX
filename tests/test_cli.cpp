@@ -351,6 +351,91 @@ int main(int argc, char **argv) {
   }
 #endif
 
+  // 8b. Every plug-in stage from the command line: each group must change the
+  // picture, and every available GPU backend must agree with the CPU reference.
+  {
+    const fs::path baseOut = tmp / "stage_base";
+    cmd = "\"" + cli + "\" render --backend cpu --input \"" + fadedIn.string() + "\" --output \"" +
+          baseOut.string() + "\" --frames 1 --quiet > /dev/null";
+    check(runCmd(cmd) == 0, "render stage baseline (CPU)");
+    fbio::Image baseImg;
+    check(fbio::readDPX((baseOut / "shot.0001.dpx").string(), baseImg, err), "read stage baseline");
+    struct StageCase { const char *name; const char *args; };
+    const StageCase stageCases[] = {
+        {"tone_trims", "--tone-mids 4,-2 --tone-shadows -3,1"},
+        {"dye_recovery", "--dye-recovery 0.6"},
+        {"endpoints_given", "--neutral-black 0.03,0.02,0.025 --neutral-white 0.9,0.88,0.91"},
+        {"legacy_curve", "--tone-curve off --density-gain 1.1,1.0,1.3 --density-crosstalk 0.2"},
+        {"two_point", "--workflow-mode manual --recovery-target auto --recovery-dark 0.10,0.05,0.06 --recovery-bright 0.9,0.7,0.75"},
+        {"global_channel", "--global-offset 0.02 --global-gamma 1.1 --fade-correction 0.35 --red-gamma 0.8 --blue-lift -0.03 --preserve-luminance on"},
+        {"mixer", "--red-from-green 0.2 --blue-from-red -0.15 --mix-shadows 0.4 --donor-luminance 1.2"},
+        {"minmax_replace", "--blue-darken-with green --red-lighten-with green --replace-blue green"},
+        {"remove", "--remove-channel red"},
+        {"preset", "--preset heavy_red_crush --red-gain 2.0"},
+        {"view_split", "--view split --split-position 0.4"},
+        {"view_recoverability", "--view recoverability"},
+        {"view_chroma_diff", "--view chroma_diff"},
+        {"view_evidence", "--view evidence --dye-health 0.6,0.9,0.8"},
+        {"log_preview", "--log-preview on"},
+        {"match_colour", "--match-colour 0.5,0.5:skin_light --protect-colour 0.04,0.5"},
+        {"match_coverage", "--match-colour 0.5,0.5:skin_light --view match_coverage"},
+    };
+    for (const auto &c : stageCases) {
+      const fs::path oCpu = tmp / (std::string("stage_") + c.name + "_cpu");
+      const fs::path oAuto = tmp / (std::string("stage_") + c.name + "_auto");
+      cmd = "\"" + cli + "\" render --backend cpu --input \"" + fadedIn.string() + "\" --output \"" +
+            oCpu.string() + "\" --frames 1 " + c.args + " --quiet > /dev/null";
+      check(runCmd(cmd) == 0, c.name);
+      cmd = "\"" + cli + "\" render --backend auto --input \"" + fadedIn.string() + "\" --output \"" +
+            oAuto.string() + "\" --frames 1 " + c.args + " --quiet > /dev/null";
+      check(runCmd(cmd) == 0, c.name);
+      fbio::Image a, b;
+      check(fbio::readDPX((oCpu / "shot.0001.dpx").string(), a, err), c.name);
+      check(fbio::readDPX((oAuto / "shot.0001.dpx").string(), b, err), c.name);
+      if (maxRgbDiff(a, baseImg) <= (0.5f / 1023.0f)) {
+        std::fprintf(stderr, "FAIL: %s left the picture unchanged\n", c.name);
+        failures++;
+      }
+      if (maxRgbDiff(a, b) > (1.01f / 1023.0f)) {
+        std::fprintf(stderr, "FAIL: %s GPU vs CPU parity > 1 DPX10 code\n", c.name);
+        failures++;
+      }
+    }
+
+    // A saved balance gives the same picture when loaded, from a file or as text.
+    const fs::path balFile = tmp / "balance.txt";
+    const fs::path saveOut = tmp / "bal_save";
+    const fs::path loadOut = tmp / "bal_load";
+    cmd = "\"" + cli + "\" render --backend cpu --input \"" + fadedIn.string() + "\" --output \"" +
+          saveOut.string() + "\" --frames 1 --tone-mids 3,0 --save-balance \"" + balFile.string() +
+          "\" --quiet > /dev/null";
+    check(runCmd(cmd) == 0, "render with --save-balance");
+    const std::string balText = readText(balFile);
+    check(balText.rfind("FB-B1 ", 0) == 0, "saved balance is FB-B1 text");
+    cmd = "\"" + cli + "\" render --backend cpu --input \"" + fadedIn.string() + "\" --output \"" +
+          loadOut.string() + "\" --frames 1 --load-balance \"" + balFile.string() + "\" --quiet > /dev/null";
+    check(runCmd(cmd) == 0, "render with --load-balance");
+    fbio::Image sv, ld;
+    check(fbio::readDPX((saveOut / "shot.0001.dpx").string(), sv, err), "read saved-balance render");
+    check(fbio::readDPX((loadOut / "shot.0001.dpx").string(), ld, err), "read loaded-balance render");
+    check(maxRgbDiff(sv, ld) == 0.0f, "loaded balance reproduces the saved render exactly");
+
+    // Values outside a control's range, contradictions and a recovery that
+    // would change nothing are refused with exit 2.
+    const char *refused[] = {
+        "--global-gain 9", "--tone-mids 3", "--recovery-target red", "--view nope",
+        "--tone-curve off --tone-mids 1,1", "--balance-mode off --tone-mids 1,1",
+        "--match-colour 0.5,0.5:nosuch",
+        "--recovery-target red --recovery-dark 0.5,0.5,0.5 --recovery-bright 0.4,0.4,0.4"};
+    for (const char *args : refused) {
+      cmd = "\"" + cli + "\" render --backend cpu --input \"" + fadedIn.string() + "\" --output \"" +
+            (tmp / "refused").string() + "\" --frames 1 " + args + " --quiet > /dev/null 2>&1";
+      check(runCmd(cmd) == 2, args);
+    }
+    cmd = "\"" + cli + "\" guide > /dev/null";
+    check(runCmd(cmd) == 0, "guide command");
+  }
+
   // 9. Safety & exit codes
   cmd = "\"" + cli + "\" render --input \"" + fadedIn.string() + "\" --output \"" +
         fadedIn.string() + "\" --quiet 2>/dev/null";

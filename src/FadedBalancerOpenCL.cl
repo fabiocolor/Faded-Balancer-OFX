@@ -1,6 +1,6 @@
 /*
  FadedBalancerOpenCL.cl
- Faded Balancer PRO - OpenCL Kernel (v1.10.0)
+ Faded Balancer PRO - OpenCL Kernel (v1.11.0)
  Copyright (c) 2024 Fabio Color. All rights reserved.
 
  OpenCL implementation for cross-platform GPU acceleration

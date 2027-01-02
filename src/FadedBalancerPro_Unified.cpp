@@ -7633,7 +7633,7 @@ public:
       v->setLabels("Version", "Version", "Version");
       v->setScriptName("aboutVersion");
       v->setStringType(OFX::eStringTypeLabel);
-      v->setDefault("v1.10.0");
+      v->setDefault("v1.11.0");
       v->setAnimates(false);
       v->setEnabled(false);
       addToPage(v);
