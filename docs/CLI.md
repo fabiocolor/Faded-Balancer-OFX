@@ -9,12 +9,14 @@ It shares the exact OFX plugin math (`FadedBalancerDensitySolver.h`, `FadedBalan
 ```sh
 faded-balancer version
 faded-balancer controls
+faded-balancer guide
 faded-balancer analyze --input <dir|file|pattern> [options]
 faded-balancer render  --input <dir|file|pattern> --output <dir|file> [options]
 ```
 
 - `version`: prints CLI version.
-- `controls`: prints machine-readable JSON describing every control, its defaults/ranges, and compiled/available GPU backends.
+- `controls`: prints machine-readable JSON describing every control (type, range, default, the plug-in parameter it mirrors and its stage), the fixed stage order, the agent guide, and compiled/available GPU backends.
+- `guide`: prints how an agent should work with the tool: automatic first, then which control answers which fault.
 - `analyze`: samples representative frames across the shot (using parallel sparse DPX reads) and outputs a JSON signal report without writing frames.
 - `render`: solves once per shot (100% temporally constant; zero introduced flicker) and writes processed frames atomically to `--output`.
 
@@ -68,6 +70,46 @@ Requesting an explicit GPU backend (`opencl`, `cuda`, `metal`) that is unavailab
 - `--luma-prep auto|off` (default `auto`) — highlight- and shadow-safe midtone lift when balanced median luma `< 0.22` and `q99 < 0.85`
 - `--target-midtone <0.20..0.55>` (default `0.34`), `--max-highlight <0.80..0.96>` (default `0.92`)
 - `--exposure <-3..3>`, `--lift <-0.5..0.5>`, `--gamma <0.4..2.5>`, `--gain <0.2..4.0>`
+
+## Every Plug-in Stage (1.11.0)
+
+The command line carries every processing control of the OFX plug-in, in the plug-in's units, ranges, choice order and stage order. `faded-balancer controls` is the reference: each entry names its `ofx_id` and `stage`. A value outside its range is refused (exit `2`), never clamped; so are contradictions (a tone trim with `--tone-curve off`, a two-point recovery that would change nothing).
+
+| Stage | Options |
+| --- | --- |
+| Auto balance | `--dye-recovery`, `--tone-curve on\|off`, `--pick-neutral-2 x,y`, `--neutral-rgb r,g,b`, `--neutral-rgb-2 r,g,b`, `--neutral-black r,g,b`, `--neutral-white r,g,b` |
+| Auto balance, correct the solve | `--tone-white`, `--tone-highlights`, `--tone-mids`, `--tone-shadows`, `--tone-black` as `warm,magenta` in density x 100, **added to the solved value**; `--tone-endpoints white,black` |
+| Auto balance, legacy curve (tone curve off) | `--density-base`, `--density-gain`, `--density-gamma`, `--density-anchor` as `r,g,b`; `--density-crosstalk` (these replace the solved value) |
+| Two-point recovery | `--recovery-target off\|auto\|red\|green\|blue`, `--recovery-reference average\|red\|green\|blue`, `--recovery-dark r,g,b` or `--recovery-dark-pick x,y`, `--recovery-bright r,g,b` or `--recovery-bright-pick x,y`, `--recovery-strength`, `--recovery-max-gain` |
+| Global | `--global-offset`, `--global-lift`, `--global-gamma`, `--global-gain` |
+| Fade correction | `--fade-correction` |
+| Per channel | `--red-offset\|lift\|gamma\|gain`, the same for `green` and `blue`, `--preserve-luminance on\|off` |
+| Channel mixer | `--red-from-green`, `--red-from-blue`, `--green-from-red`, `--green-from-blue`, `--blue-from-red`, `--blue-from-green`, `--mix-shadows`, `--mix-highlights`, `--donor-luminance` |
+| Darken / lighten | `--red-darken-with`, `--red-lighten-with`, and the same for `green` and `blue` |
+| Replace / remove | `--replace-red\|green\|blue <channel>`, `--remove-channel none\|red\|green\|blue\|all` |
+| Presets | `--preset <name>` (the ten built-in presets), `--preset-tonal-only on\|off`; options given on the command line override the preset |
+| Matching | `--match-colour SOURCE:TARGET[:strength[:range[:tone]]]` and `--protect-colour SOURCE[:range[:tone]]` (repeatable, four in all), `--match-mix`, `--match-keep-others on\|off` |
+| Diagnostics | `--view normal\|red\|green\|blue\|split\|recoverability\|chroma_diff\|evidence\|match_coverage`, `--split-position`, `--log-preview on\|off`, `--dye-health r,g,b` |
+
+`SOURCE` is `x,y` on the middle sampled frame (`0..1` or pixels) or the balanced colour `r,g,b`. `TARGET` is `r,g,b` or a named target: `skin_fair`, `skin_light`, `skin_medium`, `skin_dark`, `skin_deep`, `foliage`, `grass_yellow_green`, `blue_sky`, `water`, `fire_flame_edge`, `sand_earth`, `neutral_grey`.
+
+A diagnostic view replaces the picture: luma prep and manual exposure are skipped, the summary says `"diagnostic_output": true`, and such a render is never a delivery.
+
+### Reusing a balance
+
+- `--save-balance <file>` writes the balance in effect as `FB-B1` text, the same text as the plug-in's **Copy Shot Balance**. The summary carries it as `balance.balance_text`.
+- `--load-balance <file|text>` uses it instead of solving, so every shot of a reel can share one balance. Trims, overrides and later stages still apply on top.
+- `--save-match <file>` / `--load-match <file|text>` do the same for a reference-still fit (`FB-M1`, the plug-in's **Copy Shot Match**).
+
+### What the summary adds
+
+`solved` (tone curve rows, legacy curve values and neutral endpoints in effect), `settings` (every plug-in stage value used), `manual_stages_active`, `two_point_recovery`, `match`, `view` and `diagnostic_output`, so a run can be read back, adjusted and repeated.
+
+### Not carried over from the plug-in
+
+- Reel memory (**Balance Mode: Auto (Shot + Reel)**, the comparison of a shot against the reel's other shots). Solve on the range you choose with `--shot-range`, and share a balance with `--save-balance` / `--load-balance`.
+- Saved custom presets, which live in a host's preferences.
+- On-screen pickers, the reference split preview and status texts, which belong to a viewer. The command line takes positions and colours as numbers.
 
 ## Exit Status
 

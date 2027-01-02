@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package the built faded-balancer command line for one platform.
 
-    python packaging/package_cli.py 1.10.0 --executable build/faded-balancer --output dist
+    python packaging/package_cli.py 1.11.0 --executable build/faded-balancer --output dist
 
 Writes FadedBalancerCLI-<version>-<platform>.tar.gz (.zip on Windows) with the
 command, its guide, the licences and a manifest (commit, SHA-256, GPU backends),
